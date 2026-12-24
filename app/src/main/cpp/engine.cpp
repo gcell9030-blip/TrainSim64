@@ -6,6 +6,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
 
 #define LOG_TAG "TrainSim64"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -91,8 +94,7 @@ const float kCubeVerts[] = {
 
 const char* kShadowVS = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
-uniform mat4 uLightSpace;
-uniform mat4 uModel;
+uniform mat4 uLightSpace, uModel;
 void main() { gl_Position = uLightSpace * uModel * vec4(aPos, 1.0); }
 )";
 
@@ -212,15 +214,18 @@ int g_width = 1, g_height = 1;
 float g_yaw = 2.45f, g_pitch = 0.25f, g_dist = 18.0f;
 float g_cabYaw = 0.0f, g_cabPitch = -0.04f;
 
-// Thread-safe controls & telemetry
-std::atomic<int> g_reverser{1}, g_throttle{0}, g_dynBrake{0}, g_trainBrake{0}, g_indBrake{0}, g_camMode{0};
-std::atomic<bool> g_headlightOn{true}, g_resetReq{false};
-std::atomic<float> g_tSpeedKmh{0.0f}, g_tLimitKmh{70.0f}, g_tDistM{0.0f};
-std::atomic<float> g_tMr{136.0f}, g_tBc{0.0f}, g_tTp{90.0f}, g_tEq{90.0f}, g_tLoad{0.0f}, g_tNextSig{400.0f}, g_tSignedSpd{0.0f};
+// Controls & HUD state (GL thread)
+int g_leverVal[5] = {2, 0, 0, 0, 0}; // rev(0=REV,1=N,2=FWD), thr(0..8), dyn(0..8), trn(0=REL..4=EMG), ind(0..20 x5%)
+int g_camMode = 0; // 0=ORBIT, 1=KAB, 2=CHASE
+bool g_headlightOn = true;
+float g_hornFlash = 0.0f;
+std::atomic<bool> g_hornTrig{false};
+std::atomic<int> g_clockH{0}, g_clockM{0};
 
-// Physics state (GL thread only)
+// Physics state
 float g_distMeters = 0.0f, g_speedMps = 0.0f;
 float g_mrPsi = 136.0f, g_eqPsi = 90.0f, g_tpPsi = 90.0f, g_bcPsi = 0.0f;
+float g_loadVal = 0.0f;
 bool g_compOn = false;
 std::chrono::steady_clock::time_point g_lastTime;
 
@@ -265,7 +270,7 @@ float routeSpeedLimit(float distM) {
     return 80.0f;
 }
 
-void drawScene(bool mainPass, float tz, bool headlightOn, int rev) {
+void drawScene(bool mainPass, float tz) {
     float trackCenter = std::floor(tz / 24.0f) * 24.0f;
     if (mainPass) {
         drawBox(true, 0.0f, -0.05f, trackCenter, 520.0f, 0.1f, 520.0f, 0.30f, 0.37f, 0.21f, 0.04f, 1);
@@ -287,7 +292,7 @@ void drawScene(bool mainPass, float tz, bool headlightOn, int rev) {
     }
     if (mainPass) drawBox(true, 0.0f, 5.4f, trackCenter, 0.05f, 0.05f, 360.0f, 0.16f, 0.16f, 0.18f, 0.6f);
 
-    // Scenery trees aligned deterministically to world index
+    // Trees (canopy always overlaps trunk top at y=4.8)
     float treeBase = std::floor(tz / 36.0f) * 36.0f;
     for (int t = -5; t <= 5; ++t) {
         float wz = treeBase + t * 36.0f;
@@ -295,10 +300,10 @@ void drawScene(bool mainPass, float tz, bool headlightOn, int rev) {
         float h1 = std::fmod(std::abs(std::sin(idx * 12.9898f) * 43758.5453f), 1.0f);
         float h2 = std::fmod(std::abs(std::sin(idx * 78.233f) * 24634.6345f), 1.0f);
         float lx = -8.5f - h1 * 8.0f, rx = 8.5f + h2 * 9.0f;
-        drawBox(mainPass, lx, 2.2f, wz, 0.55f, 4.4f, 0.55f, 0.32f, 0.23f, 0.16f, 0.05f);
-        drawBox(mainPass, lx, 5.2f + h2 * 1.4f, wz, 3.6f, 3.2f, 3.6f, 0.20f, 0.31f, 0.15f, 0.08f);
-        drawBox(mainPass, rx, 2.0f, wz + 14.0f, 0.55f, 4.0f, 0.55f, 0.32f, 0.23f, 0.16f, 0.05f);
-        drawBox(mainPass, rx, 5.0f + h1 * 1.2f, wz + 14.0f, 3.4f, 3.0f, 3.4f, 0.22f, 0.34f, 0.16f, 0.08f);
+        drawBox(mainPass, lx, 2.4f, wz, 0.55f, 4.8f, 0.55f, 0.32f, 0.23f, 0.16f, 0.05f);
+        drawBox(mainPass, lx, 5.0f + h2 * 0.7f, wz, 3.6f, 3.2f, 3.6f, 0.20f, 0.31f, 0.15f, 0.08f);
+        drawBox(mainPass, rx, 2.3f, wz + 14.0f, 0.55f, 4.6f, 0.55f, 0.32f, 0.23f, 0.16f, 0.05f);
+        drawBox(mainPass, rx, 4.8f + h1 * 0.7f, wz + 14.0f, 3.4f, 3.0f, 3.4f, 0.22f, 0.34f, 0.16f, 0.08f);
     }
 
     // Green signals every 400m
@@ -311,6 +316,7 @@ void drawScene(bool mainPass, float tz, bool headlightOn, int rev) {
     }
 
     // KRL Dummy Car
+    int rev = g_leverVal[0] - 1;
     const float axles[4] = {-6.0f, -4.0f, 4.0f, 6.0f};
     for (float a : axles) drawBox(mainPass, 0.0f, 0.78f, tz + a, 1.35f, 0.80f, 0.80f, 0.20f, 0.21f, 0.24f, 0.55f);
     drawBox(mainPass, 0.0f, 0.90f, tz - 5.0f, 2.1f, 0.42f, 3.2f, 0.13f, 0.14f, 0.16f, 0.30f);
@@ -330,25 +336,24 @@ void drawScene(bool mainPass, float tz, bool headlightOn, int rev) {
     if (mainPass) {
         float frontZ = (rev >= 0) ? (tz - 8.53f) : (tz + 8.53f);
         float rearZ  = (rev >= 0) ? (tz + 8.53f) : (tz - 8.53f);
-        float hEm = headlightOn ? 4.2f : 0.0f;
-        float hCol = headlightOn ? 0.98f : 0.28f;
+        float hEm = g_headlightOn ? 4.2f : 0.0f;
+        float hCol = g_headlightOn ? 0.98f : 0.28f;
         drawBox(true, -0.82f, 1.98f, frontZ, 0.28f, 0.22f, 0.06f, hCol, hCol * 0.95f, 0.78f, 0.9f, 0, hEm);
         drawBox(true,  0.82f, 1.98f, frontZ, 0.28f, 0.22f, 0.06f, hCol, hCol * 0.95f, 0.78f, 0.9f, 0, hEm);
-        drawBox(true, -0.82f, 1.98f, rearZ,  0.26f, 0.18f, 0.06f, 0.92f, 0.14f, 0.12f, 0.8f, 0, headlightOn ? 2.4f : 0.0f);
-        drawBox(true,  0.82f, 1.98f, rearZ,  0.26f, 0.18f, 0.06f, 0.92f, 0.14f, 0.12f, 0.8f, 0, headlightOn ? 2.4f : 0.0f);
+        drawBox(true, -0.82f, 1.98f, rearZ,  0.26f, 0.18f, 0.06f, 0.92f, 0.14f, 0.12f, 0.8f, 0, g_headlightOn ? 2.4f : 0.0f);
+        drawBox(true,  0.82f, 1.98f, rearZ,  0.26f, 0.18f, 0.06f, 0.92f, 0.14f, 0.12f, 0.8f, 0, g_headlightOn ? 2.4f : 0.0f);
     }
 }
 
 void stepPhysics(float dt) {
-    if (g_resetReq.exchange(false)) {
-        g_distMeters = 0.0f; g_speedMps = 0.0f;
-        g_mrPsi = 136.0f; g_eqPsi = 90.0f; g_tpPsi = 90.0f; g_bcPsi = 0.0f;
-    }
+    if (g_hornFlash > 0.0f) g_hornFlash = std::max(0.0f, g_hornFlash - dt);
 
-    int rev = g_reverser.load(), thr = g_throttle.load(), dyn = g_dynBrake.load();
-    int trn = g_trainBrake.load(), ind = g_indBrake.load();
+    int rev = g_leverVal[0] - 1;
+    int thr = g_leverVal[1];
+    int dyn = g_leverVal[2];
+    int trn = g_leverVal[3];
+    int ind = g_leverVal[4] * 5;
 
-    // Air brake system
     float eqTarget = g_eqPsi, eqRate = 10.0f;
     if (trn == 0) { eqTarget = 90.0f; eqRate = 14.0f; }
     else if (trn == 2) { eqTarget = 78.0f; eqRate = 12.0f; }
@@ -371,7 +376,6 @@ void stepPhysics(float dt) {
     if (g_bcPsi < bcTarget) g_bcPsi = std::min(bcTarget, g_bcPsi + 28.0f * dt);
     else g_bcPsi = std::max(bcTarget, g_bcPsi - 22.0f * dt);
 
-    // Traction & braking
     float absV = std::abs(g_speedMps);
     float traction = 0.0f;
     if (rev != 0 && thr > 0 && dyn == 0) {
@@ -393,187 +397,5 @@ void stepPhysics(float dt) {
     }
     g_speedMps = std::clamp(g_speedMps, -16.7f, 25.0f);
     g_distMeters += g_speedMps * dt;
-
-    float modSig = std::fmod(std::max(0.0f, g_distMeters), 400.0f);
-    g_tSpeedKmh = std::abs(g_speedMps) * 3.6f;
-    g_tLimitKmh = routeSpeedLimit(g_distMeters);
-    g_tDistM = g_distMeters;
-    g_tMr = g_mrPsi; g_tBc = g_bcPsi; g_tTp = g_tpPsi; g_tEq = g_eqPsi;
-    g_tLoad = (dyn > 0) ? (dyn * 65.0f) : ((rev != 0 && thr > 0) ? (thr * 100.0f * std::clamp(1.0f - absV / 32.0f, 0.35f, 1.0f)) : 0.0f);
-    g_tNextSig = 400.0f - modSig;
-    g_tSignedSpd = g_speedMps;
+    g_loadVal = (dyn > 0) ? (dyn * 65.0f) : ((rev != 0 && thr > 0) ? (thr * 100.0f * std::clamp(1.0f - absV / 32.0f, 0.35f, 1.0f)) : 0.0f);
 }
-
-} // namespace
-
-extern "C" {
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeInit(JNIEnv*, jclass) {
-    glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glCullFace(GL_BACK);
-    glGenVertexArrays(1, &g_cubeVao); glGenBuffers(1, &g_cubeVbo);
-    glBindVertexArray(g_cubeVao); glBindBuffer(GL_ARRAY_BUFFER, g_cubeVbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(kCubeVerts), kCubeVerts, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
-    glBindVertexArray(0);
-    glGenVertexArrays(1, &g_skyVao);
-
-    g_shadowProg = linkProgram(kShadowVS, kShadowFS);
-    uShLightSpace = glGetUniformLocation(g_shadowProg, "uLightSpace");
-    uShModel = glGetUniformLocation(g_shadowProg, "uModel");
-
-    g_skyProg = linkProgram(kSkyVS, kSkyFS);
-    uSkySunDir = glGetUniformLocation(g_skyProg, "uSunDir");
-    uSkyFwd = glGetUniformLocation(g_skyProg, "uCamForward");
-    uSkyRight = glGetUniformLocation(g_skyProg, "uCamRight");
-    uSkyUp = glGetUniformLocation(g_skyProg, "uCamUp");
-    uSkyTanFov = glGetUniformLocation(g_skyProg, "uTanHalfFov");
-    uSkyAspect = glGetUniformLocation(g_skyProg, "uAspect");
-
-    g_mainProg = linkProgram(kMainVS, kMainFS);
-    uViewProj = glGetUniformLocation(g_mainProg, "uViewProj");
-    uModel = glGetUniformLocation(g_mainProg, "uModel");
-    uLightSpace = glGetUniformLocation(g_mainProg, "uLightSpace");
-    uBaseColor = glGetUniformLocation(g_mainProg, "uBaseColor");
-    uSunDir = glGetUniformLocation(g_mainProg, "uSunDir");
-    uCamPos = glGetUniformLocation(g_mainProg, "uCamPos");
-    uSmoothness = glGetUniformLocation(g_mainProg, "uSmoothness");
-    uPattern = glGetUniformLocation(g_mainProg, "uPattern");
-    uEmissive = glGetUniformLocation(g_mainProg, "uEmissive");
-    uShadowMap = glGetUniformLocation(g_mainProg, "uShadowMap");
-
-    glGenFramebuffers(1, &g_shadowFbo); glGenTextures(1, &g_shadowTex);
-    glBindTexture(GL_TEXTURE_2D, g_shadowTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-    glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g_shadowTex, 0);
-    GLenum none = GL_NONE; glDrawBuffers(1, &none); glReadBuffer(GL_NONE);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    g_lastTime = std::chrono::steady_clock::now();
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeResize(JNIEnv*, jclass, jint w, jint h) {
-    g_width = (w > 0) ? w : 1; g_height = (h > 0) ? h : 1;
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeDrag(JNIEnv*, jclass, jfloat dx, jfloat dy) {
-    if (g_camMode.load() == 1) {
-        g_cabYaw = std::clamp(g_cabYaw - dx * 0.0035f, -0.7f, 0.7f);
-        g_cabPitch = std::clamp(g_cabPitch - dy * 0.003f, -0.35f, 0.35f);
-    } else {
-        g_yaw -= dx * 0.006f;
-        g_pitch = std::clamp(g_pitch + dy * 0.005f, 0.06f, 1.35f);
-    }
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeZoom(JNIEnv*, jclass, jfloat delta) {
-    g_dist = std::clamp(g_dist + delta * 0.04f, 6.0f, 52.0f);
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeSetControls(JNIEnv*, jclass, jint rev, jint thr, jint dyn, jint trn, jint ind) {
-    g_reverser = std::clamp((int)rev, -1, 1);
-    g_throttle = std::clamp((int)thr, 0, 8);
-    g_dynBrake = std::clamp((int)dyn, 0, 8);
-    g_trainBrake = std::clamp((int)trn, 0, 4);
-    g_indBrake = std::clamp((int)ind, 0, 100);
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeSetCamMode(JNIEnv*, jclass, jint m) {
-    g_camMode = std::clamp((int)m, 0, 2);
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeToggleHeadlight(JNIEnv*, jclass) {
-    g_headlightOn = !g_headlightOn.load();
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeResetTrain(JNIEnv*, jclass) {
-    g_resetReq = true;
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeGetTelemetry(JNIEnv* env, jclass, jfloatArray out) {
-    if (!out || env->GetArrayLength(out) < 10) return;
-    float buf[10] = {g_tSpeedKmh, g_tLimitKmh, g_tDistM, g_tMr, g_tBc, g_tTp, g_tEq, g_tLoad, g_tNextSig, g_tSignedSpd};
-    env->SetFloatArrayRegion(out, 0, 10, buf);
-}
-
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeRender(JNIEnv*, jclass) {
-    auto now = std::chrono::steady_clock::now();
-    float dt = std::min(0.05f, std::chrono::duration<float>(now - g_lastTime).count());
-    g_lastTime = now;
-    stepPhysics(dt);
-
-    float tz = -g_distMeters;
-    bool hl = g_headlightOn.load();
-    int rev = g_reverser.load();
-    Vec3 sunDir = vNorm({0.58f, 0.72f, 0.38f});
-    Vec3 lightTarget = {0.0f, 1.0f, tz};
-    Vec3 lightPos = {lightTarget.x + sunDir.x * 48.0f, lightTarget.y + sunDir.y * 48.0f, lightTarget.z + sunDir.z * 48.0f};
-    Mat4 lightSpace = matMul(matOrtho(-30.0f, 30.0f, -26.0f, 26.0f, 2.0f, 120.0f), matLookAt(lightPos, lightTarget, {0, 1, 0}));
-
-    glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFbo);
-    glViewport(0, 0, kShadowSize, kShadowSize);
-    glClear(GL_DEPTH_BUFFER_BIT);
-    glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
-    glUseProgram(g_shadowProg);
-    glUniformMatrix4fv(uShLightSpace, 1, GL_FALSE, lightSpace.m);
-    glBindVertexArray(g_cubeVao);
-    drawScene(false, tz, hl, rev);
-    glDisable(GL_POLYGON_OFFSET_FILL);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, g_width, g_height);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    int cm = g_camMode.load();
-    Vec3 camPos, target;
-    if (cm == 1) {
-        camPos = {0.0f, 2.95f, tz - 8.65f};
-        target = {camPos.x + std::sin(g_cabYaw) * 40.0f, camPos.y + std::sin(g_cabPitch) * 40.0f, camPos.z - std::cos(g_cabYaw) * 40.0f};
-    } else if (cm == 2) {
-        target = {0.0f, 2.2f, tz};
-        camPos = {10.5f, 2.2f, tz - 22.0f};
-    } else {
-        target = {0.0f, 2.3f, tz};
-        camPos = {target.x + g_dist * std::cos(g_pitch) * std::sin(g_yaw),
-                  target.y + g_dist * std::sin(g_pitch),
-                  target.z + g_dist * std::cos(g_pitch) * std::cos(g_yaw)};
-    }
-    Vec3 camFwd = vNorm(vSub(target, camPos));
-    Vec3 camRight = vNorm(vCross(camFwd, {0, 1, 0}));
-    Vec3 camUp = vCross(camRight, camFwd);
-    float fovRad = 50.0f * (3.14159265f / 180.0f);
-    float aspect = static_cast<float>(g_width) / static_cast<float>(g_height);
-    Mat4 viewProj = matMul(matPerspective(fovRad, aspect, 0.2f, 360.0f), matLookAt(camPos, target, {0, 1, 0}));
-
-    glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE);
-    glUseProgram(g_skyProg);
-    glUniform3f(uSkySunDir, sunDir.x, sunDir.y, sunDir.z);
-    glUniform3f(uSkyFwd, camFwd.x, camFwd.y, camFwd.z);
-    glUniform3f(uSkyRight, camRight.x, camRight.y, camRight.z);
-    glUniform3f(uSkyUp, camUp.x, camUp.y, camUp.z);
-    glUniform1f(uSkyTanFov, std::tan(fovRad * 0.5f));
-    glUniform1f(uSkyAspect, aspect);
-    glBindVertexArray(g_skyVao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
-
-    glUseProgram(g_mainProg);
-    glUniformMatrix4fv(uViewProj, 1, GL_FALSE, viewProj.m);
-    glUniformMatrix4fv(uLightSpace, 1, GL_FALSE, lightSpace.m);
-    glUniform3f(uSunDir, sunDir.x, sunDir.y, sunDir.z);
-    glUniform3f(uCamPos, camPos.x, camPos.y, camPos.z);
-    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex);
-    glUniform1i(uShadowMap, 0);
-    glBindVertexArray(g_cubeVao);
-    drawScene(true, tz, hl, rev);
-    glBindVertexArray(0);
-}
-
-} // extern "C"

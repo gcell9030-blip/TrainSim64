@@ -1,160 +1,136 @@
 package dev.trainsim64;
 
 import android.app.Activity;
-import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.MotionEvent;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
+
+import java.util.Calendar;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 public class MainActivity extends Activity {
 
-    static {
-        System.loadLibrary("trainsim");
-    }
+    static { System.loadLibrary("trainsim"); }
 
-    private TrainGLSurfaceView glView;
+    private GLSurfaceView glView;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private volatile boolean hornBusy = false;
+
+    private final Runnable tickTask = new Runnable() {
+        @Override
+        public void run() {
+            Calendar cal = Calendar.getInstance();
+            nativeSetClock(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
+            if (nativeConsumeHorn()) playHorn();
+            handler.postDelayed(this, 80);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        glView = new TrainGLSurfaceView(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+
+        glView = new GLSurfaceView(this);
+        glView.setEGLContextClientVersion(3);
+        glView.setEGLConfigChooser(8, 8, 8, 8, 24, 0);
+        glView.setRenderer(new GLSurfaceView.Renderer() {
+            @Override public void onSurfaceCreated(GL10 gl, EGLConfig c) { nativeInit(); }
+            @Override public void onSurfaceChanged(GL10 gl, int w, int h) { nativeResize(w, h); }
+            @Override public void onDrawFrame(GL10 gl) { nativeRender(); }
+        });
+        glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        glView.setOnTouchListener((v, e) -> {
+            final int action = e.getActionMasked();
+            final int actionIdx = e.getActionIndex();
+            final int count = e.getPointerCount();
+            final int[] ids = new int[count];
+            final float[] xs = new float[count];
+            final float[] ys = new float[count];
+            for (int i = 0; i < count; i++) {
+                ids[i] = e.getPointerId(i);
+                xs[i] = e.getX(i);
+                ys[i] = e.getY(i);
+            }
+            glView.queueEvent(() -> nativeTouch(action, actionIdx, count, ids, xs, ys));
+            return true;
+        });
+
         setContentView(glView);
         hideSystemUI();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        glView.onResume();
-        hideSystemUI();
-    }
-
-    @Override
-    protected void onPause() {
-        glView.onPause();
-        super.onPause();
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
-            hideSystemUI();
-        }
-    }
+    @Override protected void onResume() { super.onResume(); glView.onResume(); hideSystemUI(); handler.post(tickTask); }
+    @Override protected void onPause() { handler.removeCallbacks(tickTask); glView.onPause(); super.onPause(); }
+    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideSystemUI(); }
 
     private void hideSystemUI() {
-        View decor = getWindow().getDecorView();
+        View d = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController controller = decor.getWindowInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                );
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController c = d.getWindowInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             }
         } else {
-            decor.setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-            );
+            d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         }
+    }
+
+    private void playHorn() {
+        if (hornBusy) return;
+        hornBusy = true;
+        new Thread(() -> {
+            try {
+                int sr = 22050, n = (int) (sr * 0.55f);
+                short[] pcm = new short[n];
+                for (int i = 0; i < n; i++) {
+                    double t = i / (double) sr;
+                    double env = Math.min(1.0, i / 900.0) * Math.min(1.0, (n - i) / 2200.0);
+                    double s = 0.52 * Math.sin(2 * Math.PI * 277.18 * t) + 0.48 * Math.sin(2 * Math.PI * 349.23 * t);
+                    pcm[i] = (short) (s * env * 14000.0);
+                }
+                AudioTrack at = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(Math.max(n * 2, AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)))
+                    .setTransferMode(AudioTrack.MODE_STATIC).build();
+                at.write(pcm, 0, n); at.play();
+                Thread.sleep(600);
+                at.stop(); at.release();
+            } catch (Throwable ignored) {}
+            hornBusy = false;
+        }).start();
     }
 
     private static native void nativeInit();
     private static native void nativeResize(int width, int height);
     private static native void nativeRender();
-    private static native void nativeDrag(float dx, float dy);
-    private static native void nativeZoom(float delta);
-
-    private static class TrainGLSurfaceView extends GLSurfaceView {
-        private float lastX = 0f;
-        private float lastY = 0f;
-        private float lastPinchDist = -1f;
-        private boolean dragging = false;
-
-        TrainGLSurfaceView(Context context) {
-            super(context);
-            setEGLContextClientVersion(3);
-            setEGLConfigChooser(8, 8, 8, 8, 24, 0);
-            setRenderer(new Renderer() {
-                @Override
-                public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-                    nativeInit();
-                }
-
-                @Override
-                public void onSurfaceChanged(GL10 gl, int width, int height) {
-                    nativeResize(width, height);
-                }
-
-                @Override
-                public void onDrawFrame(GL10 gl) {
-                    nativeRender();
-                }
-            });
-            setRenderMode(RENDERMODE_CONTINUOUSLY);
-        }
-
-        private float pinchDistance(MotionEvent e) {
-            float dx = e.getX(0) - e.getX(1);
-            float dy = e.getY(0) - e.getY(1);
-            return (float) Math.sqrt(dx * dx + dy * dy);
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent e) {
-            int action = e.getActionMasked();
-            int count = e.getPointerCount();
-
-            if (action == MotionEvent.ACTION_POINTER_UP && count == 2) {
-                int remain = (e.getActionIndex() == 0) ? 1 : 0;
-                lastX = e.getX(remain);
-                lastY = e.getY(remain);
-                lastPinchDist = -1f;
-                dragging = true;
-                return true;
-            }
-
-            if (count >= 2) {
-                float dist = pinchDistance(e);
-                if (action == MotionEvent.ACTION_POINTER_DOWN || lastPinchDist < 0f) {
-                    lastPinchDist = dist;
-                } else if (action == MotionEvent.ACTION_MOVE) {
-                    final float delta = lastPinchDist - dist;
-                    lastPinchDist = dist;
-                    queueEvent(() -> nativeZoom(delta));
-                }
-                dragging = false;
-                return true;
-            }
-
-            lastPinchDist = -1f;
-            if (action == MotionEvent.ACTION_DOWN) {
-                lastX = e.getX();
-                lastY = e.getY();
-                dragging = true;
-            } else if (action == MotionEvent.ACTION_MOVE && dragging) {
-                final float dx = e.getX() - lastX;
-                final float dy = e.getY() - lastY;
-                lastX = e.getX();
-                lastY = e.getY();
-                queueEvent(() -> nativeDrag(dx, dy));
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                dragging = false;
-            }
-            return true;
-        }
-    }
+    private static native void nativeSetClock(int h, int m);
+    private static native boolean nativeConsumeHorn();
+    private static native void nativeTouch(int action, int actionIdx, int count, int[] ids, float[] xs, float[] ys);
 }
