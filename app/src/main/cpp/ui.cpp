@@ -174,26 +174,33 @@ void drawMainMenu(const Metrics& m) {
 
 void drawRoutes(const Metrics& m) {
     float u = m.u;
-    uiGradV(0, 0, m.w, m.h, 0.02f, 0.04f, 0.07f, 0.52f, 0.62f);
-    float px = 28*u, py = 24*u, pw = m.w - 56*u, ph = m.h - 48*u;
-    uiRRect(px, py, pw, ph, 12*u, 0.07f, 0.09f, 0.13f, 0.90f);
+    uiGradV(0, 0, m.w, m.h, 0.02f, 0.04f, 0.07f, 0.56f, 0.66f);
+    float px = 24*u, py = 22*u, pw = m.w - 48*u, ph = m.h - 44*u;
+    uiRRect(px, py, pw, ph, 12*u, 0.07f, 0.09f, 0.13f, 0.92f);
     uiRRect(px, py, pw, ph, 12*u, 0.72f, 0.80f, 0.90f, 0.28f, 1.2f*u);
-    uiText("PILIH RUTE", px + 20*u, py + 28*u, 18*u, 0, true, 0.96f, 0.98f, 1.0f, 1.0f);
-    uiRRect(px + 20*u, py + 46*u, pw - 40*u, 1.5f*u, 0.8f*u, 0.24f, 0.64f, 0.98f, 0.80f);
+    uiText("PILIH RUTE", px + 20*u, py + 26*u, 17*u, 0, true, 0.96f, 0.98f, 1.0f, 1.0f);
+    uiRRect(px + 20*u, py + 43*u, pw - 40*u, 1.5f*u, 0.8f*u, 0.24f, 0.64f, 0.98f, 0.80f);
 
-    // Built-in test route card
-    float cx = px + 20*u, cy = py + 62*u, cw = pw - 40*u, ch = 88*u;
-    uiRRect(cx, cy, cw, ch, 9*u, 0.13f, 0.20f, 0.30f, 0.92f);
-    uiRRect(cx, cy, cw, ch, 9*u, 0.30f, 0.72f, 1.0f, 0.85f, 1.5f*u);
-    uiText("Test Track 1067 mm - Jalur LAA", cx + 18*u, cy + 26*u, 15*u, 0, true, 0.98f, 0.99f, 1.0f, 1.0f);
-    uiText("Loop 1.6 km  |  Lebar Rel 1067 mm  |  Batas 50 / 70 / 80 KM/H  |  Siap Add-on",
-           cx + 18*u, cy + 50*u, 10.5f*u, 0, false, 0.74f, 0.82f, 0.92f, 0.92f, false);
-    char tBuf[96]; std::snprintf(tBuf, sizeof(tBuf), "Armada: %s (%s)", kTrains[g_app.selectedTrain].name, kTrains[g_app.selectedTrain].spec);
-    uiText(tBuf, cx + 18*u, cy + 70*u, 10.5f*u, 0, true, 0.98f, 0.80f, 0.30f, 0.96f, false);
+    for (int i = 0; i < kRouteCount; ++i) {
+        Rect r = {px + 18*u, py + 58*u + i * 58*u, 210*u, 50*u};
+        bool sel = (i == g_app.selectedRoute);
+        uiRRect(r.x, r.y, r.w, r.h, 8*u, sel ? 0.16f : 0.11f, sel ? 0.44f : 0.14f, sel ? 0.76f : 0.19f, sel ? 0.96f : 0.88f);
+        uiRRect(r.x, r.y, r.w, r.h, 8*u, sel ? 0.42f : 0.74f, sel ? 0.80f : 0.82f, sel ? 1.0f : 0.90f, sel ? 0.95f : 0.18f, 1.1f*u);
+        uiText(kRoutes[i].name, r.x + 12*u, r.y + 18*u, 11.2f*u, 0, true, 1, 1, 1, 1);
+        uiText(kRoutes[i].sub, r.x + 12*u, r.y + 34*u, 8.4f*u, 0, false, 0.76f, 0.84f, 0.94f, 0.88f, false);
+    }
 
-    uiRRect(cx, cy + ch + 14*u, cw, 56*u, 9*u, 0.09f, 0.11f, 0.15f, 0.70f);
-    uiRRect(cx, cy + ch + 14*u, cw, 56*u, 9*u, 0.6f, 0.68f, 0.78f, 0.18f, 1.0f*u);
-    uiText("Slot Add-on Rute (Segera: Loader .glb / .obj / .cdp)", cx + 18*u, cy + ch + 42*u, 11*u, 0, false, 0.65f, 0.72f, 0.82f, 0.78f, false);
+    const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
+    float dx = px + 242*u, dy = py + 58*u, dw = pw - 260*u, dh = ph - 118*u;
+    uiRRect(dx, dy, dw, dh, 9*u, 0.11f, 0.15f, 0.22f, 0.90f);
+    uiRRect(dx, dy, dw, dh, 9*u, 0.30f, 0.72f, 1.0f, 0.65f, 1.2f*u);
+    uiText(rt.name, dx + 18*u, dy + 28*u, 15.5f*u, 0, true, 0.98f, 0.99f, 1.0f, 1.0f);
+    uiText(rt.sub, dx + 18*u, dy + 50*u, 10.2f*u, 0, false, 0.68f, 0.80f, 0.95f, 0.92f, false);
+    uiText(rt.spec, dx + 18*u, dy + 78*u, 9.8f*u, 0, false, 0.85f, 0.90f, 0.96f, 0.90f, false);
+    char tBuf[96]; std::snprintf(tBuf, sizeof(tBuf), "Armada: %s", kTrains[g_app.selectedTrain].name);
+    uiText(tBuf, dx + 18*u, dy + 106*u, 10.5f*u, 0, true, 0.98f, 0.80f, 0.30f, 0.96f, false);
+    uiText(rt.hasLaa ? "Elektrifikasi: Tiang & LAA aktif" : "Elektrifikasi: Non-LAA (Cocok Diesel)",
+           dx + 18*u, dy + 128*u, 9.4f*u, 0, false, 0.72f, 0.82f, 0.92f, 0.86f, false);
 
     Rect go = {m.w - 240*u, m.h - 48*u, 108*u, 34*u};
     uiRRect(go.x, go.y, go.w, go.h, 7*u, 0.15f, 0.56f, 0.92f, 0.96f);
@@ -244,7 +251,7 @@ void drawOptions(const Metrics& m) {
     float px = 26*u, py = 20*u, pw = m.w - 52*u, ph = m.h - 40*u;
     uiRRect(px, py, pw, ph, 12*u, 0.07f, 0.09f, 0.13f, 0.92f);
     uiRRect(px, py, pw, ph, 12*u, 0.72f, 0.80f, 0.90f, 0.28f, 1.2f*u);
-    uiText("OPTIONS  -  GRAFIS & SIMULASI", px + 20*u, py + 26*u, 16.5f*u, 0, true, 0.96f, 0.98f, 1.0f, 1.0f);
+    uiText(g_app.prevScreen == SCR_DRIVE ? "OPTIONS  -  PAUSE" : "OPTIONS  -  GRAFIS & SIMULASI", px + 20*u, py + 26*u, 16.5f*u, 0, true, 0.96f, 0.98f, 1.0f, 1.0f);
     uiRRect(px + 20*u, py + 43*u, pw - 40*u, 1.5f*u, 0.8f*u, 0.24f, 0.64f, 0.98f, 0.80f);
 
     const char* labels[8] = {"ANTI-ALIASING", "KUALITAS SHADOW", "SKALA RENDER", "JARAK KABUT",
@@ -297,7 +304,11 @@ void drawDriveHud(const Metrics& m) {
     const char* camNames[3] = {"ORBIT", "KAB", "CHASE"};
     char topBuf[72], clkBuf[16];
     std::snprintf(topBuf, sizeof(topBuf), "%s  ·  %s  ·  %.2f km", kTrains[g_app.selectedTrain].name, camNames[g_app.camMode], std::max(0.0f, g_app.distMeters) / 1000.0f);
-    uiText(topBuf, 84*u, 20*u, 10.5f*u, 0, true, 0.95f, 0.97f, 1.0f, 0.95f);
+    Rect ob = {82*u, 8*u, 52*u, 24*u};
+    uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.09f, 0.12f, 0.16f, 0.80f);
+    uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.8f, 0.86f, 0.94f, 0.35f, 1.0f*u);
+    uiText("OPT", ob.x + ob.w*0.5f, ob.y + ob.h*0.5f, 9.8f*u, 1, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
+    uiText(topBuf, 144*u, 20*u, 10.5f*u, 0, true, 0.95f, 0.97f, 1.0f, 0.95f);
     std::snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d", g_app.clockH.load(), g_app.clockM.load());
     uiText(clkBuf, m.w - 14*u, 20*u, 12*u, 2, true, 0.96f, 0.98f, 1.0f, 0.95f);
 
@@ -320,7 +331,7 @@ void drawDriveHud(const Metrics& m) {
             uiText(db, tx, lineY + 12*u, 8.8f*u, 1, false, 0.90f, 0.93f, 0.96f, 0.82f, false);
         }
         int cs = static_cast<int>(std::floor(baseD / 1600.0f));
-        const float offs[3] = {0, 600, 1000}; const char* lm[3] = {"70", "50", "80"};
+        const float offs[3] = {0, 600, 1000}; const RouteDef& rtL = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)]; char l0[8], l1[8], l2[8]; std::snprintf(l0,8,"%.0f",rtL.lim0); std::snprintf(l1,8,"%.0f",rtL.lim1); std::snprintf(l2,8,"%.0f",rtL.lim2); const char* lm[3] = {l0, l1, l2};
         for (int cy = cs; cy <= cs + 2; ++cy) for (int k = 0; k < 3; ++k) {
             float d = cy * 1600.0f + offs[k]; if (d < baseD || d > baseD + spanM) continue;
             float tx = sx + (d - baseD) * pxM;
@@ -411,6 +422,26 @@ void drawDriveHud(const Metrics& m) {
         if (act) uiRRect(tabL + tabW*i + 5*u, m.camY - 9*u, tabW - 10*u, 17*u, 5*u, 0.16f, 0.48f, 0.80f, 0.65f);
         uiText(camNames[i], tabL + tabW*(i+0.5f), m.camY, 8.8f*u, 1, true, act?1.0f:0.86f, act?1.0f:0.90f, act?1.0f:0.94f, act?1.0f:0.62f, false);
     }
+    if (g_app.loadFade > 0.001f) uiGradV(0, 0, m.w, m.h, 0.04f, 0.06f, 0.09f, g_app.loadFade, g_app.loadFade);
+}
+
+void drawLoading(const Metrics& m) {
+    float u = m.u;
+    uiGradV(0, 0, m.w, m.h, 0.04f, 0.06f, 0.09f, 1.0f, 1.0f);
+    float cw = 360*u, ch = 150*u, cx = (m.w - cw)*0.5f, cy = (m.h - ch)*0.5f;
+    uiRRect(cx, cy, cw, ch, 12*u, 0.08f, 0.11f, 0.16f, 0.96f);
+    uiRRect(cx, cy, cw, ch, 12*u, 0.30f, 0.72f, 1.0f, 0.45f, 1.2f*u);
+    const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
+    uiText("MEMUAT SIMULASI", cx + cw*0.5f, cy + 28*u, 11*u, 1, true, 0.35f, 0.76f, 1.0f, 1.0f, false);
+    uiText(rt.name, cx + cw*0.5f, cy + 54*u, 16*u, 1, true, 0.97f, 0.98f, 1.0f, 1.0f);
+    uiText(kTrains[g_app.selectedTrain].name, cx + cw*0.5f, cy + 74*u, 10*u, 1, false, 0.76f, 0.84f, 0.94f, 0.9f, false);
+    float bx = cx + 26*u, by = cy + 98*u, bw = cw - 52*u, bh = 10*u;
+    uiRRect(bx, by, bw, bh, 5*u, 0.14f, 0.18f, 0.25f, 1.0f);
+    uiRRect(bx, by, std::max(10*u, bw * std::clamp(g_app.loadProg, 0.0f, 1.0f)), bh, 5*u, 0.22f, 0.66f, 0.98f, 1.0f);
+    const char* st = g_app.loadStep <= 1 ? "Menyiapkan rute & fisika..." : (g_app.loadStep <= 3 ? "Warm-up shadow & anti-aliasing..." : "Menyiapkan frame pertama...");
+    char pb[16]; std::snprintf(pb, sizeof(pb), "%d%%", (int)std::round(std::clamp(g_app.loadProg, 0.0f, 1.0f) * 100.0f));
+    uiText(st, bx, by + 26*u, 9.0f*u, 0, false, 0.74f, 0.82f, 0.92f, 0.88f, false);
+    uiText(pb, bx + bw, by + 26*u, 9.5f*u, 2, true, 0.96f, 0.98f, 1.0f, 0.96f, false);
 }
 
 } // namespace
@@ -447,6 +478,7 @@ void uiDraw() {
     else if (g_app.screen == SCR_ROUTES) drawRoutes(m);
     else if (g_app.screen == SCR_RAILYARD) drawRailyard(m);
     else if (g_app.screen == SCR_OPTIONS) drawOptions(m);
+    else if (g_app.screen == SCR_LOADING) drawLoading(m);
     else drawDriveHud(m);
 
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
@@ -464,10 +496,11 @@ void updateLever(const Metrics& m, int lv, float y) {
     float sp = m.trackBot - m.trackTop, f = inv[lv] ? std::clamp((y - m.trackTop)/sp,0.0f,1.0f) : std::clamp((m.trackBot - y)/sp,0.0f,1.0f);
     g_app.leverVal[lv] = static_cast<int>(std::lround(f * maxV[lv]));
 }
-bool uiHandleBack() { if (g_app.screen == SCR_MENU) return false; g_app.screen = SCR_MENU; g_app.pressBtn = -1; return true; }
+bool uiHandleBack() { if (g_app.screen == SCR_MENU) return false; if (g_app.screen == SCR_LOADING) return true; g_app.screen = (g_app.screen == SCR_OPTIONS) ? g_app.prevScreen : SCR_MENU; g_app.pressBtn = -1; return true; }
 
 void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float* xs, const float* ys) {
     Metrics m = getM(); float u = m.u;
+    if (g_app.screen == SCR_LOADING) return;
     if (action == 0 || action == 5) {
         if (aIdx < 0 || aIdx >= count) return;
         int pid = ids[aIdx]; float x = xs[aIdx], y = ys[aIdx];
@@ -476,8 +509,10 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
             return;
         }
         if (g_app.screen == SCR_ROUTES) {
-            if (inRect({m.w - 240*u, m.h - 48*u, 108*u, 34*u}, x, y)) { resetTrainState(); g_app.screen = SCR_DRIVE; }
-            else if (inRect(backBtnRect(m), x, y)) g_app.screen = SCR_MENU;
+            float px = 24*u, py = 22*u;
+            for (int i = 0; i < kRouteCount; ++i) if (inRect({px + 18*u, py + 58*u + i * 58*u, 210*u, 50*u}, x, y)) { g_app.selectedRoute = i; return; }
+            if (inRect({m.w - 240*u, m.h - 48*u, 108*u, 34*u}, x, y)) { g_app.loadStep = 0; g_app.loadProg = 0.0f; g_app.loadFade = 1.0f; g_app.screen = SCR_LOADING; }
+            else if (inRect(backBtnRect(m), x, y)) g_app.screen = g_app.prevScreen;
             return;
         }
         if (g_app.screen == SCR_OPTIONS) {
@@ -509,6 +544,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
             if (x < 224*u) return;
         } else {
             if (inRect({12*u, 8*u, 64*u, 24*u}, x, y)) { g_app.screen = SCR_MENU; return; }
+            if (inRect({82*u, 8*u, 52*u, 24*u}, x, y)) { g_app.prevScreen = SCR_DRIVE; g_app.screen = SCR_OPTIONS; return; }
             if (std::abs(y - m.iconY) <= 15*u) for (int i = 0; i < 5; ++i) if (std::abs(x - slotCx(m, i)) <= m.slotW*0.46f) {
                 if (i == 0) g_app.headlightOn = !g_app.headlightOn;
                 else if (i == 1) { g_app.hornFlash = 0.55f; if (g_app.cfg.soundOn) g_app.hornTrig = true; }
@@ -551,6 +587,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         if (action == 1 && g_app.screen == SCR_MENU && g_app.pressBtn >= 10 && aIdx >= 0 && aIdx < count) {
             int bi = g_app.pressBtn - 10;
             if (inRect(menuBtnRect(m, bi), xs[aIdx], ys[aIdx]))
+                if (bi == 2) g_app.prevScreen = SCR_MENU;
                 g_app.screen = (bi == 0) ? SCR_ROUTES : (bi == 1 ? SCR_RAILYARD : SCR_OPTIONS);
         }
         if (action == 6 && aIdx >= 0 && aIdx < count) {
