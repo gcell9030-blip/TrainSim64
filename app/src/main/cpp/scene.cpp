@@ -1,0 +1,575 @@
+#include "sim.h"
+#include <vector>
+
+namespace {
+
+struct Mesh { GLuint vao = 0, vbo = 0; GLsizei count = 0; };
+Mesh g_cube, g_cyl, g_cone, g_sphere;
+GLuint g_skyVao = 0, g_postVao = 0;
+GLuint g_shadowFbo = 0, g_shadowTex = 0;
+int g_curShadowSize = 0;
+GLuint g_sceneFbo = 0, g_sceneTex = 0, g_sceneDepthRb = 0;
+GLuint g_msaaFbo = 0, g_msaaColorRb = 0, g_msaaDepthRb = 0;
+int g_curRw = 0, g_curRh = 0, g_curAa = -1;
+bool g_msaaActive = false;
+
+GLuint g_shadowProg = 0, g_skyProg = 0, g_mainProg = 0, g_postProg = 0;
+GLint uShLS = -1, uShModel = -1;
+GLint uSkySun = -1, uSkyFwd = -1, uSkyRight = -1, uSkyUp = -1, uSkyTan = -1, uSkyAsp = -1;
+GLint uVP = -1, uModel = -1, uLS = -1, uCol = -1, uSun = -1, uCam = -1;
+GLint uSmooth = -1, uPat = -1, uEm = -1, uFogD = -1, uShMode = -1, uStudio = -1, uShMap = -1;
+GLint uPostTex = -1, uPostInv = -1, uPostFxaa = -1;
+
+const char* kShVS = R"(#version 300 es
+layout(location = 0) in vec3 aPos;
+uniform mat4 uLightSpace, uModel;
+void main() { gl_Position = uLightSpace * uModel * vec4(aPos, 1.0); }
+)";
+const char* kShFS = R"(#version 300 es
+precision highp float; void main() {}
+)";
+
+const char* kSkyVS = R"(#version 300 es
+out vec2 vNdc;
+void main() {
+    float x = (gl_VertexID == 1) ? 3.0 : -1.0;
+    float y = (gl_VertexID == 2) ? 3.0 : -1.0;
+    vNdc = vec2(x, y); gl_Position = vec4(vNdc, 0.9999, 1.0);
+}
+)";
+const char* kSkyFS = R"(#version 300 es
+precision highp float;
+uniform vec3 uSunDir, uCamForward, uCamRight, uCamUp;
+uniform float uTanHalfFov, uAspect;
+in vec2 vNdc; out vec4 fragColor;
+vec3 toLin(vec3 c) { return pow(max(c, vec3(0.0001)), vec3(2.2)); }
+vec3 aces(vec3 x) { return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+void main() {
+    vec3 dir = normalize(uCamForward + vNdc.x * uAspect * uTanHalfFov * uCamRight + vNdc.y * uTanHalfFov * uCamUp);
+    float h = clamp(dir.y, 0.0, 1.0);
+    vec3 sky = mix(toLin(vec3(0.68, 0.80, 0.94)), toLin(vec3(0.14, 0.37, 0.78)), pow(max(h, 0.0001), 0.48));
+    float sd = max(dot(dir, normalize(uSunDir)), 0.0001);
+    sky += vec3(1.4, 1.2, 0.85) * pow(sd, 240.0) * 1.8 + vec3(0.85, 0.72, 0.50) * pow(sd, 10.0) * 0.14;
+    fragColor = vec4(pow(max(aces(sky), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
+}
+)";
+
+const char* kMainVS = R"(#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+uniform mat4 uViewProj, uModel, uLightSpace;
+out vec3 vWorldPos, vNormal; out vec4 vLightSpacePos;
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(mat3(uModel) * aNormal);
+    vLightSpacePos = uLightSpace * wp;
+    gl_Position = uViewProj * wp;
+}
+)";
+const char* kMainFS = R"(#version 300 es
+precision highp float;
+uniform vec3 uBaseColor, uSunDir, uCamPos;
+uniform float uSmoothness, uEmissive, uFogDensity;
+uniform int uPattern, uShadowMode, uStudioMode;
+uniform highp sampler2D uShadowMap;
+in vec3 vWorldPos, vNormal; in vec4 vLightSpacePos; out vec4 fragColor;
+
+vec3 toLin(vec3 c) { return pow(max(c, vec3(0.0001)), vec3(2.2)); }
+vec3 aces(vec3 x) { return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+
+float shadowCalc(vec4 ls, float ndotl) {
+    if (uShadowMode == 0) return 0.0;
+    vec3 p = ls.xyz / ls.w * 0.5 + 0.5;
+    if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 0.0;
+    float bias = max(0.0022 * (1.0 - ndotl), 0.0007);
+    if (uShadowMode == 1) {
+        return (p.z - bias > texture(uShadowMap, p.xy).r) ? 1.0 : 0.0;
+    }
+    vec2 ts = 1.0 / vec2(textureSize(uShadowMap, 0));
+    float s = 0.0;
+    float rad = (uShadowMode >= 3) ? 1.25 : 1.0;
+    for (int x = -1; x <= 1; ++x)
+        for (int y = -1; y <= 1; ++y)
+            s += (p.z - bias > texture(uShadowMap, p.xy + vec2(float(x), float(y)) * ts * rad).r) ? 1.0 : 0.0;
+    return s / 9.0;
+}
+
+void main() {
+    vec3 N = normalize(vNormal);
+    vec3 L = normalize(uSunDir);
+    if (uPattern == 3) {
+        float sh = shadowCalc(vLightSpacePos, 1.0);
+        float fade = 1.0 - smoothstep(7.0, 20.0, length(vWorldPos.xz));
+        float soft = 1.0 - 0.19 * sh * fade;
+        fragColor = vec4(vec3(soft), 1.0);
+        return;
+    }
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 H = normalize(L + V);
+    vec3 albedo = toLin(uBaseColor);
+    if (uPattern == 1) {
+        float n1 = hash21(floor(vWorldPos.xz * 0.35));
+        float n2 = hash21(floor(vWorldPos.xz * 2.2));
+        float smoothMix = sin(vWorldPos.x * 0.15) * cos(vWorldPos.z * 0.12) * 0.08;
+        albedo *= mix(0.80, 1.18, n1 * 0.45 + n2 * 0.35 + 0.20) + smoothMix;
+    } else if (uPattern == 2) {
+        albedo *= mix(0.72, 1.20, hash21(floor(vWorldPos.xz * 14.0)));
+    }
+    float ndotl = max(dot(N, L), 0.0);
+    float sh = shadowCalc(vLightSpacePos, ndotl);
+    float hemi = N.y * 0.5 + 0.5;
+    vec3 amb = (uStudioMode == 1)
+        ? mix(vec3(0.28), vec3(0.55), hemi) * albedo
+        : mix(vec3(0.09, 0.10, 0.08), vec3(0.18, 0.25, 0.36), hemi) * albedo;
+    vec3 sunCol = (uStudioMode == 1) ? vec3(1.25, 1.24, 1.22) : vec3(1.68, 1.56, 1.38);
+    vec3 diff = albedo * sunCol * ndotl * (1.0 - sh * (uStudioMode == 1 ? 0.55 : 1.0));
+    float spec = pow(max(dot(N, H), 0.0001), mix(10.0, 96.0, uSmoothness)) * mix(0.03, 0.55, uSmoothness);
+    vec3 col = amb + diff + sunCol * spec * ndotl * (1.0 - sh) + albedo * uEmissive;
+    if (uStudioMode == 0) {
+        float fog = clamp(1.0 - exp(-length(uCamPos - vWorldPos) * uFogDensity), 0.0, 1.0);
+        col = mix(col, toLin(vec3(0.68, 0.80, 0.94)), fog);
+    }
+    fragColor = vec4(pow(max(aces(col), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
+}
+)";
+
+const char* kPostVS = R"(#version 300 es
+out vec2 vUv;
+void main() {
+    float x = (gl_VertexID == 1) ? 3.0 : -1.0;
+    float y = (gl_VertexID == 2) ? 3.0 : -1.0;
+    vUv = vec2(x, y) * 0.5 + 0.5; gl_Position = vec4(x, y, 0.0, 1.0);
+}
+)";
+const char* kPostFS = R"(#version 300 es
+precision highp float;
+uniform sampler2D uSceneTex; uniform vec2 uInvRes; uniform int uFxaa;
+in vec2 vUv; out vec4 fragColor;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+    vec3 m = texture(uSceneTex, vUv).rgb;
+    if (uFxaa == 0) { fragColor = vec4(m, 1.0); return; }
+    vec3 nw = texture(uSceneTex, vUv + vec2(-1.0, -1.0) * uInvRes).rgb;
+    vec3 ne = texture(uSceneTex, vUv + vec2( 1.0, -1.0) * uInvRes).rgb;
+    vec3 sw = texture(uSceneTex, vUv + vec2(-1.0,  1.0) * uInvRes).rgb;
+    vec3 se = texture(uSceneTex, vUv + vec2( 1.0,  1.0) * uInvRes).rgb;
+    float lM = luma(m), lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    if ((lMax - lMin) < max(0.0312, lMax * 0.125)) { fragColor = vec4(m, 1.0); return; }
+    vec2 d = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float dr = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+    d = clamp(d * (1.0 / (min(abs(d.x), abs(d.y)) + dr)), vec2(-8.0), vec2(8.0)) * uInvRes;
+    vec3 a = 0.5 * (texture(uSceneTex, vUv + d * (1.0/3.0 - 0.5)).rgb + texture(uSceneTex, vUv + d * (2.0/3.0 - 0.5)).rgb);
+    vec3 b = a * 0.5 + 0.25 * (texture(uSceneTex, vUv - d * 0.5).rgb + texture(uSceneTex, vUv + d * 0.5).rgb);
+    float lB = luma(b);
+    fragColor = vec4((lB < lMin || lB > lMax) ? a : b, 1.0);
+}
+)";
+
+void pushV(std::vector<float>& v, float x, float y, float z, float nx, float ny, float nz) {
+    v.insert(v.end(), {x, y, z, nx, ny, nz});
+}
+Mesh uploadMesh(const std::vector<float>& v) {
+    Mesh m; m.count = static_cast<GLsizei>(v.size() / 6);
+    glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.vbo);
+    glBindVertexArray(m.vao); glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+    glBindVertexArray(0); return m;
+}
+void buildMeshes() {
+    static const float kCube[] = {
+        -0.5f,-0.5f, 0.5f, 0,0,1,  0.5f,-0.5f, 0.5f, 0,0,1,  0.5f, 0.5f, 0.5f, 0,0,1,
+        -0.5f,-0.5f, 0.5f, 0,0,1,  0.5f, 0.5f, 0.5f, 0,0,1, -0.5f, 0.5f, 0.5f, 0,0,1,
+         0.5f,-0.5f,-0.5f, 0,0,-1,-0.5f,-0.5f,-0.5f, 0,0,-1,-0.5f, 0.5f,-0.5f, 0,0,-1,
+         0.5f,-0.5f,-0.5f, 0,0,-1,-0.5f, 0.5f,-0.5f, 0,0,-1, 0.5f, 0.5f,-0.5f, 0,0,-1,
+         0.5f,-0.5f, 0.5f, 1,0,0,  0.5f,-0.5f,-0.5f, 1,0,0,  0.5f, 0.5f,-0.5f, 1,0,0,
+         0.5f,-0.5f, 0.5f, 1,0,0,  0.5f, 0.5f,-0.5f, 1,0,0,  0.5f, 0.5f, 0.5f, 1,0,0,
+        -0.5f,-0.5f,-0.5f,-1,0,0, -0.5f,-0.5f, 0.5f,-1,0,0, -0.5f, 0.5f, 0.5f,-1,0,0,
+        -0.5f,-0.5f,-0.5f,-1,0,0, -0.5f, 0.5f, 0.5f,-1,0,0, -0.5f, 0.5f,-0.5f,-1,0,0,
+        -0.5f, 0.5f, 0.5f, 0,1,0,  0.5f, 0.5f, 0.5f, 0,1,0,  0.5f, 0.5f,-0.5f, 0,1,0,
+        -0.5f, 0.5f, 0.5f, 0,1,0,  0.5f, 0.5f,-0.5f, 0,1,0, -0.5f, 0.5f,-0.5f, 0,1,0,
+        -0.5f,-0.5f,-0.5f, 0,-1,0, 0.5f,-0.5f,-0.5f, 0,-1,0, 0.5f,-0.5f, 0.5f, 0,-1,0,
+        -0.5f,-0.5f,-0.5f, 0,-1,0, 0.5f,-0.5f, 0.5f, 0,-1,0,-0.5f,-0.5f, 0.5f, 0,-1,0,
+    };
+    g_cube = uploadMesh(std::vector<float>(kCube, kCube + sizeof(kCube)/sizeof(float)));
+
+    std::vector<float> cy; const int S = 20;
+    for (int i = 0; i < S; ++i) {
+        float t0 = i * 6.2831853f / S, t1 = (i + 1) * 6.2831853f / S;
+        float c0 = std::cos(t0), s0 = std::sin(t0), c1 = std::cos(t1), s1 = std::sin(t1);
+        pushV(cy, 0.5f*c0,-0.5f,0.5f*s0, c0,0,s0); pushV(cy, 0.5f*c0, 0.5f,0.5f*s0, c0,0,s0); pushV(cy, 0.5f*c1, 0.5f,0.5f*s1, c1,0,s1);
+        pushV(cy, 0.5f*c0,-0.5f,0.5f*s0, c0,0,s0); pushV(cy, 0.5f*c1, 0.5f,0.5f*s1, c1,0,s1); pushV(cy, 0.5f*c1,-0.5f,0.5f*s1, c1,0,s1);
+        pushV(cy, 0,0.5f,0, 0,1,0); pushV(cy, 0.5f*c1,0.5f,0.5f*s1, 0,1,0); pushV(cy, 0.5f*c0,0.5f,0.5f*s0, 0,1,0);
+        pushV(cy, 0,-0.5f,0, 0,-1,0); pushV(cy, 0.5f*c0,-0.5f,0.5f*s0, 0,-1,0); pushV(cy, 0.5f*c1,-0.5f,0.5f*s1, 0,-1,0);
+    }
+    g_cyl = uploadMesh(cy);
+
+    std::vector<float> cn; const int C = 16;
+    for (int i = 0; i < C; ++i) {
+        float t0 = i * 6.2831853f / C, t1 = (i + 1) * 6.2831853f / C;
+        float c0 = std::cos(t0), s0 = std::sin(t0), c1 = std::cos(t1), s1 = std::sin(t1), cm = std::cos((t0+t1)*0.5f), sm = std::sin((t0+t1)*0.5f);
+        pushV(cn, 0.5f*c0,-0.5f,0.5f*s0, 0.894f*c0,0.447f,0.894f*s0);
+        pushV(cn, 0,0.5f,0, 0.894f*cm,0.447f,0.894f*sm);
+        pushV(cn, 0.5f*c1,-0.5f,0.5f*s1, 0.894f*c1,0.447f,0.894f*s1);
+        pushV(cn, 0,-0.5f,0, 0,-1,0); pushV(cn, 0.5f*c0,-0.5f,0.5f*s0, 0,-1,0); pushV(cn, 0.5f*c1,-0.5f,0.5f*s1, 0,-1,0);
+    }
+    g_cone = uploadMesh(cn);
+
+    std::vector<float> sp; const int ST = 10, SL = 16;
+    for (int i = 0; i < ST; ++i) {
+        float p0 = -1.5707963f + i * 3.1415926f / ST, p1 = -1.5707963f + (i + 1) * 3.1415926f / ST;
+        for (int j = 0; j < SL; ++j) {
+            float t0 = j * 6.2831853f / SL, t1 = (j + 1) * 6.2831853f / SL;
+            auto pt = [&](float p, float t) {
+                float nx = std::cos(p)*std::cos(t), ny = std::sin(p), nz = std::cos(p)*std::sin(t);
+                pushV(sp, 0.5f*nx, 0.5f*ny, 0.5f*nz, nx, ny, nz);
+            };
+            pt(p0,t0); pt(p1,t0); pt(p1,t1); pt(p0,t0); pt(p1,t1); pt(p0,t1);
+        }
+    }
+    g_sphere = uploadMesh(sp);
+}
+
+void drawMesh(bool mainPass, const Mesh& mesh, const Mat4& model,
+              float r, float g, float b, float smooth = 0.25f, int pat = 0, float em = 0.0f) {
+    if (mainPass) {
+        glUniformMatrix4fv(uModel, 1, GL_FALSE, model.m);
+        glUniform3f(uCol, r, g, b); glUniform1f(uSmooth, smooth);
+        glUniform1i(uPat, pat); glUniform1f(uEm, em);
+    } else {
+        glUniformMatrix4fv(uShModel, 1, GL_FALSE, model.m);
+    }
+    glBindVertexArray(mesh.vao);
+    glDrawArrays(GL_TRIANGLES, 0, mesh.count);
+}
+void dBox(bool mp, float tx, float ty, float tz, float sx, float sy, float sz,
+          float r, float g, float b, float sm = 0.25f, int pat = 0, float em = 0.0f) {
+    drawMesh(mp, g_cube, matBox(tx, ty, tz, sx, sy, sz), r, g, b, sm, pat, em);
+}
+void dWheel(bool mp, float ty, float tz, float diam = 0.80f) {
+    drawMesh(mp, g_cyl, matWheelX(-0.56f, ty, tz, 0.14f, diam), 0.24f, 0.25f, 0.28f, 0.70f);
+    drawMesh(mp, g_cyl, matWheelX( 0.56f, ty, tz, 0.14f, diam), 0.24f, 0.25f, 0.28f, 0.70f);
+    drawMesh(mp, g_cyl, matWheelX( 0.00f, ty, tz, 1.12f, 0.16f), 0.16f, 0.17f, 0.19f, 0.45f);
+}
+
+void drawTrain(bool mp, float tz, float yOff, int kind) {
+    int rev = g_app.leverVal[0] - 1;
+    bool hl = g_app.headlightOn;
+    if (kind == 2) {
+        // Lokomotif Diesel 03 (C-C bogie, 6 axles)
+        const float ax[6] = {-6.6f, -5.2f, -3.8f, 3.8f, 5.2f, 6.6f};
+        for (float a : ax) dWheel(mp, 0.83f + yOff, tz + a, 0.90f);
+        dBox(mp, 0, 0.96f+yOff, tz-5.2f, 2.25f, 0.45f, 4.1f, 0.14f, 0.15f, 0.17f, 0.35f);
+        dBox(mp, 0, 0.96f+yOff, tz+5.2f, 2.25f, 0.45f, 4.1f, 0.14f, 0.15f, 0.17f, 0.35f);
+        dBox(mp, 0, 1.00f+yOff, tz, 2.40f, 0.78f, 4.8f, 0.15f, 0.16f, 0.18f, 0.30f);
+        dBox(mp, 0, 1.48f+yOff, tz, 2.86f, 0.34f, 16.8f, 0.18f, 0.19f, 0.22f, 0.35f);
+        dBox(mp, 0, 1.56f+yOff, tz-8.45f, 2.88f, 0.38f, 0.22f, 0.94f, 0.74f, 0.12f, 0.45f);
+        dBox(mp, 0, 1.56f+yOff, tz+8.45f, 2.88f, 0.38f, 0.22f, 0.94f, 0.74f, 0.12f, 0.45f);
+        dBox(mp, 0, 2.38f+yOff, tz-6.2f, 2.45f, 1.48f, 3.6f, 0.80f, 0.14f, 0.14f, 0.55f);
+        dBox(mp, 0, 2.95f+yOff, tz-3.1f, 2.82f, 2.68f, 3.0f, 0.80f, 0.14f, 0.14f, 0.55f);
+        dBox(mp, 0, 3.55f+yOff, tz-4.61f, 2.25f, 0.82f, 0.08f, 0.08f, 0.12f, 0.17f, 0.90f);
+        dBox(mp, 0, 3.55f+yOff, tz-3.1f, 2.86f, 0.82f, 2.0f, 0.08f, 0.12f, 0.17f, 0.90f);
+        dBox(mp, 0, 4.34f+yOff, tz-3.1f, 2.92f, 0.22f, 3.2f, 0.22f, 0.23f, 0.26f, 0.35f);
+        dBox(mp, 0, 2.82f+yOff, tz+2.8f, 2.18f, 2.36f, 9.6f, 0.18f, 0.20f, 0.23f, 0.48f);
+        dBox(mp, 0, 2.02f+yOff, tz+2.8f, 2.22f, 0.28f, 9.66f, 0.94f, 0.74f, 0.12f, 0.50f);
+        dBox(mp, 0, 4.10f+yOff, tz+5.4f, 2.40f, 0.32f, 3.8f, 0.28f, 0.29f, 0.32f, 0.40f);
+        drawMesh(mp, g_cyl, matBox(0, 4.28f+yOff, tz+1.2f, 0.52f, 0.65f, 0.52f), 0.14f, 0.14f, 0.16f, 0.5f);
+        if (mp) {
+            float fz = (rev >= 0) ? (tz - 8.03f) : (tz + 7.64f), hEm = hl ? 4.4f : 0.0f;
+            dBox(true, 0, 2.88f+yOff, fz, 0.44f, 0.26f, 0.08f, hl?1:0.3f, hl?0.95f:0.3f, hl?0.8f:0.3f, 0.9f, 0, hEm);
+            dBox(true, -0.78f, 1.98f+yOff, fz, 0.24f, 0.24f, 0.08f, hl?1:0.3f, hl?0.95f:0.3f, hl?0.8f:0.3f, 0.9f, 0, hEm);
+            dBox(true,  0.78f, 1.98f+yOff, fz, 0.24f, 0.24f, 0.08f, hl?1:0.3f, hl?0.95f:0.3f, hl?0.8f:0.3f, 0.9f, 0, hEm);
+        }
+        return;
+    }
+    // EMU Commuter (0) & Express (1)
+    bool exp = (kind == 1);
+    float bR = exp?0.78f:0.86f, bG = exp?0.83f:0.88f, bB = exp?0.90f:0.90f;
+    float sR = exp?0.09f:0.86f, sG = exp?0.36f:0.20f, sB = exp?0.76f:0.14f;
+    const float axles[4] = {-6.0f, -4.0f, 4.0f, 6.0f};
+    for (float a : axles) dWheel(mp, 0.78f + yOff, tz + a, 0.80f);
+    dBox(mp, 0, 0.90f+yOff, tz-5.0f, 2.1f, 0.42f, 3.2f, 0.14f, 0.15f, 0.17f, 0.32f);
+    dBox(mp, 0, 0.90f+yOff, tz+5.0f, 2.1f, 0.42f, 3.2f, 0.14f, 0.15f, 0.17f, 0.32f);
+    dBox(mp, 0, 1.30f+yOff, tz, 2.68f, 0.46f, 16.5f, exp?0.10f:0.16f, exp?0.16f:0.17f, exp?0.26f:0.20f, 0.30f);
+    dBox(mp, 0, 2.75f+yOff, tz, 2.86f, 2.55f, 17.0f, bR, bG, bB, 0.62f);
+    dBox(mp, 0, 2.22f+yOff, tz, 2.90f, 0.40f, 17.06f, sR, sG, sB, 0.55f);
+    if (exp) dBox(mp, 0, 2.48f+yOff, tz, 2.91f, 0.12f, 17.08f, 0.96f, 0.76f, 0.16f, 0.60f);
+    dBox(mp, 0, 3.12f+yOff, tz, 2.89f, 0.88f, 15.2f, 0.08f, 0.12f, 0.18f, 0.92f);
+    dBox(mp, 0, 3.18f+yOff, tz+8.51f, 2.38f, 0.96f, 0.06f, 0.07f, 0.11f, 0.17f, 0.94f);
+    dBox(mp, 0, 3.18f+yOff, tz-8.51f, 2.38f, 0.96f, 0.06f, 0.07f, 0.11f, 0.17f, 0.94f);
+    dBox(mp, 0, 4.10f+yOff, tz, 2.70f, 0.24f, 16.8f, 0.38f, 0.40f, 0.43f, 0.38f);
+    dBox(mp, 0, 4.38f+yOff, tz-3.8f, 1.75f, 0.34f, 2.7f, 0.66f, 0.68f, 0.70f, 0.42f);
+    dBox(mp, 0, 4.38f+yOff, tz+3.8f, 1.75f, 0.34f, 2.7f, 0.66f, 0.68f, 0.70f, 0.42f);
+    dBox(mp, 0, 4.82f+yOff, tz, 0.08f, 1.15f, 0.08f, 0.28f, 0.29f, 0.31f, 0.55f);
+    dBox(mp, 0, 5.38f+yOff, tz, 1.38f, 0.08f, 0.22f, 0.24f, 0.25f, 0.27f, 0.62f);
+    if (mp) {
+        float fz = (rev >= 0) ? (tz - 8.54f) : (tz + 8.54f), rz = (rev >= 0) ? (tz + 8.54f) : (tz - 8.54f);
+        float hEm = hl ? 4.2f : 0.0f, hC = hl ? 0.98f : 0.28f;
+        drawMesh(true, g_cyl, matBox(-0.82f, 1.98f+yOff, fz, 0.26f, 0.20f, 0.06f), hC, hC*0.95f, 0.78f, 0.9f, 0, hEm);
+        drawMesh(true, g_cyl, matBox( 0.82f, 1.98f+yOff, fz, 0.26f, 0.20f, 0.06f), hC, hC*0.95f, 0.78f, 0.9f, 0, hEm);
+        dBox(true, -0.82f, 1.98f+yOff, rz, 0.26f, 0.18f, 0.06f, 0.92f, 0.14f, 0.12f, 0.8f, 0, hl ? 2.4f : 0.0f);
+        dBox(true,  0.82f, 1.98f+yOff, rz, 0.26f, 0.18f, 0.06f, 0.92f, 0.14f, 0.12f, 0.8f, 0, hl ? 2.4f : 0.0f);
+    }
+}
+
+void drawWorld(bool mp, float tz) {
+    bool hi = (g_app.cfg.detail == 1);
+    float tc = std::floor(tz / 24.0f) * 24.0f;
+    if (mp) {
+        dBox(true, 0, -0.05f, tc, 560.0f, 0.1f, 560.0f, 0.30f, 0.38f, 0.22f, 0.04f, 1);
+        dBox(true, 0,  0.08f, tc, 4.9f, 0.18f, 380.0f, 0.37f, 0.33f, 0.29f, 0.05f, 2);
+    }
+    int slCount = hi ? 30 : 18;
+    float sc = std::floor(tz / 1.2f) * 1.2f;
+    for (int i = -slCount; i <= slCount; ++i)
+        dBox(mp, 0, 0.19f, sc + i * 1.2f, 2.35f, 0.10f, 0.24f, 0.44f, 0.42f, 0.40f, 0.10f);
+    dBox(mp, -0.5335f, 0.31f, tc, 0.09f, 0.14f, 380.0f, 0.58f, 0.59f, 0.62f, 0.80f);
+    dBox(mp,  0.5335f, 0.31f, tc, 0.09f, 0.14f, 380.0f, 0.58f, 0.59f, 0.62f, 0.80f);
+
+    int poles = hi ? 6 : 4;
+    for (int p = -poles; p <= poles; ++p) {
+        float pz = tc + p * 24.0f;
+        drawMesh(mp, g_cyl, matBox(-2.85f, 3.2f, pz, 0.26f, 6.4f, 0.26f), 0.44f, 0.46f, 0.49f, 0.35f);
+        drawMesh(mp, g_cyl, matBox( 2.85f, 3.2f, pz, 0.26f, 6.4f, 0.26f), 0.44f, 0.46f, 0.49f, 0.35f);
+        dBox(mp, 0, 6.0f, pz, 6.0f, 0.20f, 0.20f, 0.44f, 0.46f, 0.49f, 0.35f);
+    }
+    if (mp) dBox(true, 0, 5.4f, tc, 0.045f, 0.045f, 380.0f, 0.16f, 0.16f, 0.18f, 0.6f);
+
+    // Smooth non-blocky trees (round trunks + layered cone/sphere foliage)
+    int tSpan = hi ? 5 : 3;
+    float tb = std::floor(tz / 36.0f) * 36.0f;
+    for (int t = -tSpan; t <= tSpan; ++t) {
+        float wz = tb + t * 36.0f; int idx = static_cast<int>(std::round(wz / 36.0f));
+        float h1 = std::fmod(std::abs(std::sin(idx * 12.9898f) * 43758.5453f), 1.0f);
+        float h2 = std::fmod(std::abs(std::sin(idx * 78.233f) * 24634.6345f), 1.0f);
+        float lx = -8.5f - h1 * 8.0f, rx = 8.5f + h2 * 9.0f;
+        drawMesh(mp, g_cyl, matBox(lx, 2.2f, wz, 0.50f, 4.4f, 0.50f), 0.32f, 0.23f, 0.16f, 0.06f);
+        drawMesh(mp, g_sphere, matBox(lx, 5.3f + h2 * 0.6f, wz, 4.1f, 3.6f, 4.1f), 0.18f, 0.32f, 0.15f, 0.08f);
+        drawMesh(mp, g_cyl, matBox(rx, 2.0f, wz + 14.0f, 0.48f, 4.0f, 0.48f), 0.30f, 0.22f, 0.15f, 0.06f);
+        drawMesh(mp, g_cone, matBox(rx, 4.6f, wz + 14.0f, 3.8f, 4.2f, 3.8f), 0.16f, 0.30f, 0.14f, 0.08f);
+        drawMesh(mp, g_cone, matBox(rx, 6.2f, wz + 14.0f, 2.9f, 3.4f, 2.9f), 0.20f, 0.36f, 0.17f, 0.08f);
+    }
+
+    float sb = std::floor(tz / 400.0f) * 400.0f;
+    for (int s = -1; s <= 1; ++s) {
+        float sz = sb + s * 400.0f;
+        drawMesh(mp, g_cyl, matBox(2.35f, 2.3f, sz, 0.15f, 4.6f, 0.15f), 0.52f, 0.54f, 0.56f, 0.35f);
+        dBox(mp, 2.35f, 4.5f, sz, 0.42f, 0.85f, 0.26f, 0.12f, 0.13f, 0.15f, 0.25f);
+        if (mp) drawMesh(true, g_sphere, matBox(2.35f, 4.68f, sz + 0.14f, 0.22f, 0.22f, 0.10f), 0.15f, 0.98f, 0.38f, 0.9f, 0, 3.2f);
+    }
+    drawTrain(mp, tz, 0.0f, g_app.selectedTrain);
+}
+
+void ensureShadow(int sq) {
+    int sz = (sq == 0) ? 0 : (sq == 1 ? 512 : (sq == 2 ? 1024 : 2048));
+    if (sz == g_curShadowSize) return;
+    g_curShadowSize = sz;
+    if (sz == 0) return;
+    if (!g_shadowFbo) glGenFramebuffers(1, &g_shadowFbo);
+    if (!g_shadowTex) glGenTextures(1, &g_shadowTex);
+    glBindTexture(GL_TEXTURE_2D, g_shadowTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, sz, sz, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g_shadowTex, 0);
+    GLenum none = GL_NONE; glDrawBuffers(1, &none); glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void ensureSceneFbos(int rw, int rh, int aaMode) {
+    if (rw == g_curRw && rh == g_curRh && aaMode == g_curAa) return;
+    g_curRw = rw; g_curRh = rh; g_curAa = aaMode; g_msaaActive = false;
+    if (!g_sceneFbo) glGenFramebuffers(1, &g_sceneFbo);
+    if (!g_sceneTex) glGenTextures(1, &g_sceneTex);
+    if (!g_sceneDepthRb) glGenRenderbuffers(1, &g_sceneDepthRb);
+    glBindTexture(GL_TEXTURE_2D, g_sceneTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw, rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindRenderbuffer(GL_RENDERBUFFER, g_sceneDepthRb);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, rw, rh);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_sceneFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_sceneTex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_sceneDepthRb);
+
+    if (aaMode == 2) {
+        GLint maxS = 0; glGetIntegerv(GL_MAX_SAMPLES, &maxS);
+        int samples = std::min(4, maxS);
+        if (samples >= 2) {
+            if (!g_msaaFbo) glGenFramebuffers(1, &g_msaaFbo);
+            if (!g_msaaColorRb) glGenRenderbuffers(1, &g_msaaColorRb);
+            if (!g_msaaDepthRb) glGenRenderbuffers(1, &g_msaaDepthRb);
+            glBindRenderbuffer(GL_RENDERBUFFER, g_msaaColorRb);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, rw, rh);
+            glBindRenderbuffer(GL_RENDERBUFFER, g_msaaDepthRb);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, rw, rh);
+            glBindFramebuffer(GL_FRAMEBUFFER, g_msaaFbo);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g_msaaColorRb);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_msaaDepthRb);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) g_msaaActive = true;
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+} // namespace
+
+float routeSpeedLimit(float distM) {
+    float c = std::fmod(std::max(0.0f, distM), 1600.0f);
+    return (c < 600.0f) ? 70.0f : ((c < 1000.0f) ? 50.0f : 80.0f);
+}
+void resetTrainState() {
+    g_app.leverVal[0] = 2; g_app.leverVal[1] = 0; g_app.leverVal[2] = 0; g_app.leverVal[3] = 0; g_app.leverVal[4] = 0;
+    g_app.distMeters = 0.0f; g_app.speedMps = 0.0f;
+    g_app.mrPsi = 136.0f; g_app.eqPsi = 90.0f; g_app.tpPsi = 90.0f; g_app.bcPsi = 0.0f; g_app.loadVal = 0.0f;
+}
+void stepPhysics(float dt) {
+    if (g_app.hornFlash > 0.0f) g_app.hornFlash = std::max(0.0f, g_app.hornFlash - dt);
+    if (g_app.screen != SCR_DRIVE) return;
+    int rev = g_app.leverVal[0] - 1, thr = g_app.leverVal[1], dyn = g_app.leverVal[2], trn = g_app.leverVal[3], ind = g_app.leverVal[4] * 5;
+    float eqT = g_app.eqPsi, eqR = 10.0f;
+    if (trn == 0) { eqT = 90.0f; eqR = 14.0f; } else if (trn == 2) { eqT = 78.0f; eqR = 12.0f; }
+    else if (trn == 3) { eqT = 60.0f; eqR = 16.0f; } else if (trn == 4) { eqT = 0.0f; eqR = 48.0f; }
+    g_app.eqPsi = (g_app.eqPsi < eqT) ? std::min(eqT, g_app.eqPsi + eqR * dt) : std::max(eqT, g_app.eqPsi - eqR * dt);
+    float tpO = g_app.tpPsi;
+    if (g_app.tpPsi > g_app.eqPsi) g_app.tpPsi = std::max(g_app.eqPsi, g_app.tpPsi - (trn == 4 ? 40.0f : 15.0f) * dt);
+    else if (g_app.tpPsi < g_app.eqPsi && g_app.mrPsi > g_app.tpPsi + 3.0f) g_app.tpPsi = std::min(g_app.eqPsi, g_app.tpPsi + 10.0f * dt);
+    if (g_app.tpPsi > tpO) g_app.mrPsi = std::max(70.0f, g_app.mrPsi - (g_app.tpPsi - tpO) * 0.35f);
+    if (g_app.mrPsi < 126.0f) g_app.compOn = true; if (g_app.mrPsi >= 140.0f) g_app.compOn = false;
+    if (g_app.compOn) g_app.mrPsi = std::min(140.0f, g_app.mrPsi + 3.5f * dt);
+    float bcT = std::min(g_app.mrPsi, std::max(std::clamp((90.0f - g_app.tpPsi) * 1.65f, 0.0f, 64.0f), ind * 0.65f));
+    g_app.bcPsi = (g_app.bcPsi < bcT) ? std::min(bcT, g_app.bcPsi + 28.0f * dt) : std::max(bcT, g_app.bcPsi - 22.0f * dt);
+    float maxMps = kTrains[g_app.selectedTrain].maxKmh / 3.6f, absV = std::abs(g_app.speedMps);
+    float trac = (rev != 0 && thr > 0 && dyn == 0) ? rev * (thr / 8.0f) * 1.25f * std::clamp(1.0f - absV / (maxMps + 4.0f), 0.12f, 1.0f) : 0.0f;
+    float drag = 0.03f + 0.0011f * absV * absV;
+    float brk = (g_app.bcPsi / 64.0f) * 1.75f + (ind / 100.0f) * 0.70f + (dyn > 0 && absV > 0.25f ? (dyn / 8.0f) * 0.95f * std::clamp(absV / 4.0f, 0.2f, 1.0f) : 0.0f);
+    if (absV < 0.08f && std::abs(trac) <= brk + drag) g_app.speedMps = 0.0f;
+    else {
+        float dir = (absV >= 0.08f) ? (g_app.speedMps > 0 ? 1.0f : -1.0f) : (trac > 0 ? 1.0f : -1.0f);
+        float ps = g_app.speedMps >= 0 ? 1.0f : -1.0f;
+        g_app.speedMps += (trac - dir * (drag + brk)) * dt;
+        if (absV > 0.08f && (g_app.speedMps >= 0 ? 1.0f : -1.0f) != ps && std::abs(trac) < brk + drag) g_app.speedMps = 0.0f;
+    }
+    g_app.speedMps = std::clamp(g_app.speedMps, -16.7f, maxMps);
+    g_app.distMeters += g_app.speedMps * dt;
+    g_app.loadVal = (dyn > 0) ? dyn * 65.0f : ((rev != 0 && thr > 0) ? thr * 100.0f * std::clamp(1.0f - absV / 32.0f, 0.35f, 1.0f) : 0.0f);
+}
+void sceneInit() {
+    glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glCullFace(GL_BACK);
+    buildMeshes(); glGenVertexArrays(1, &g_skyVao); glGenVertexArrays(1, &g_postVao);
+    g_shadowProg = linkProgram(kShVS, kShFS); uShLS = glGetUniformLocation(g_shadowProg, "uLightSpace"); uShModel = glGetUniformLocation(g_shadowProg, "uModel");
+    g_skyProg = linkProgram(kSkyVS, kSkyFS); uSkySun = glGetUniformLocation(g_skyProg, "uSunDir");
+    uSkyFwd = glGetUniformLocation(g_skyProg, "uCamForward"); uSkyRight = glGetUniformLocation(g_skyProg, "uCamRight");
+    uSkyUp = glGetUniformLocation(g_skyProg, "uCamUp"); uSkyTan = glGetUniformLocation(g_skyProg, "uTanHalfFov"); uSkyAsp = glGetUniformLocation(g_skyProg, "uAspect");
+    g_mainProg = linkProgram(kMainVS, kMainFS); uVP = glGetUniformLocation(g_mainProg, "uViewProj");
+    uModel = glGetUniformLocation(g_mainProg, "uModel"); uLS = glGetUniformLocation(g_mainProg, "uLightSpace");
+    uCol = glGetUniformLocation(g_mainProg, "uBaseColor"); uSun = glGetUniformLocation(g_mainProg, "uSunDir");
+    uCam = glGetUniformLocation(g_mainProg, "uCamPos"); uSmooth = glGetUniformLocation(g_mainProg, "uSmoothness");
+    uPat = glGetUniformLocation(g_mainProg, "uPattern"); uEm = glGetUniformLocation(g_mainProg, "uEmissive");
+    uFogD = glGetUniformLocation(g_mainProg, "uFogDensity"); uShMode = glGetUniformLocation(g_mainProg, "uShadowMode");
+    uStudio = glGetUniformLocation(g_mainProg, "uStudioMode"); uShMap = glGetUniformLocation(g_mainProg, "uShadowMap");
+    g_postProg = linkProgram(kPostVS, kPostFS); uPostTex = glGetUniformLocation(g_postProg, "uSceneTex");
+    uPostInv = glGetUniformLocation(g_postProg, "uInvRes"); uPostFxaa = glGetUniformLocation(g_postProg, "uFxaa");
+    g_curShadowSize = -1; g_curRw = -1;
+}
+void sceneRenderFrame(float dt) {
+    bool studio = (g_app.screen == SCR_RAILYARD);
+    float scale = (g_app.cfg.renderScale == 0) ? 0.75f : 1.0f;
+    int rw = std::max(1, static_cast<int>(g_app.width * scale));
+    int rh = std::max(1, static_cast<int>(g_app.height * scale));
+    ensureShadow(g_app.cfg.shadowQ);
+    ensureSceneFbos(rw, rh, g_app.cfg.aaMode);
+
+    float tz = studio ? 0.0f : -g_app.distMeters;
+    Vec3 sunDir = studio ? vNorm({0.55f, 0.80f, 0.45f}) : vNorm({0.58f, 0.72f, 0.38f});
+    Vec3 lTarget = {0.0f, 1.0f, tz};
+    Vec3 lPos = {lTarget.x + sunDir.x * 48.0f, lTarget.y + sunDir.y * 48.0f, lTarget.z + sunDir.z * 48.0f};
+    Mat4 lightSpace = matMul(matOrtho(-28.0f, 28.0f, -24.0f, 24.0f, 2.0f, 120.0f), matLookAt(lPos, lTarget, {0,1,0}));
+
+    if (g_app.cfg.shadowQ > 0 && g_curShadowSize > 0) {
+        glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFbo); glViewport(0, 0, g_curShadowSize, g_curShadowSize);
+        glClear(GL_DEPTH_BUFFER_BIT); glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
+        glUseProgram(g_shadowProg); glUniformMatrix4fv(uShLS, 1, GL_FALSE, lightSpace.m);
+        if (studio) drawTrain(false, 0.0f, -0.38f, g_app.selectedTrain); else drawWorld(false, tz);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, g_msaaActive ? g_msaaFbo : g_sceneFbo);
+    glViewport(0, 0, rw, rh);
+    if (studio) glClearColor(1.0f, 1.0f, 1.0f, 1.0f); else glClearColor(0.55f, 0.72f, 0.90f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    Vec3 camPos, target;
+    if (studio) {
+        Vec3 base = {0.0f, 1.95f, 0.0f};
+        Vec3 eye = {g_app.ryDist * std::cos(g_app.ryPitch) * std::sin(g_app.ryYaw),
+                    1.95f + g_app.ryDist * std::sin(g_app.ryPitch),
+                    g_app.ryDist * std::cos(g_app.ryPitch) * std::cos(g_app.ryYaw)};
+        Vec3 fwd = vNorm(vSub(base, eye)), rgt = vNorm(vCross(fwd, {0,1,0}));
+        target = {base.x - rgt.x * 2.5f, base.y, base.z - rgt.z * 2.5f};
+        camPos = {eye.x - rgt.x * 2.5f, eye.y, eye.z - rgt.z * 2.5f};
+    } else if (g_app.screen != SCR_DRIVE) {
+        g_app.menuAngle += dt * 0.14f;
+        Vec3 base = {0.0f, 2.2f, tz};
+        float d = 19.5f, pt = 0.22f;
+        Vec3 eye = {d * std::cos(pt) * std::sin(g_app.menuAngle), 2.2f + d * std::sin(pt), tz + d * std::cos(pt) * std::cos(g_app.menuAngle)};
+        Vec3 fwd = vNorm(vSub(base, eye)), rgt = vNorm(vCross(fwd, {0,1,0}));
+        target = {base.x - rgt.x * 2.6f, base.y, base.z - rgt.z * 2.6f};
+        camPos = {eye.x - rgt.x * 2.6f, eye.y, eye.z - rgt.z * 2.6f};
+    } else if (g_app.camMode == 1) {
+        camPos = {0.0f, 2.95f, tz - 8.65f};
+        target = {camPos.x + std::sin(g_app.cabYaw) * 40.0f, camPos.y + std::sin(g_app.cabPitch) * 40.0f, camPos.z - std::cos(g_app.cabYaw) * 40.0f};
+    } else if (g_app.camMode == 2) {
+        target = {0.0f, 2.2f, tz}; camPos = {10.5f, 2.2f, tz - 22.0f};
+    } else {
+        target = {0.0f, 2.3f, tz};
+        camPos = {target.x + g_app.dist * std::cos(g_app.pitch) * std::sin(g_app.yaw),
+                  target.y + g_app.dist * std::sin(g_app.pitch),
+                  target.z + g_app.dist * std::cos(g_app.pitch) * std::cos(g_app.yaw)};
+    }
+    Vec3 camFwd = vNorm(vSub(target, camPos)), camRight = vNorm(vCross(camFwd, {0,1,0})), camUp = vCross(camRight, camFwd);
+    float fovRad = 48.0f * (3.14159265f / 180.0f), aspect = static_cast<float>(g_app.width) / static_cast<float>(g_app.height);
+    Mat4 vp = matMul(matPerspective(fovRad, aspect, 0.2f, 380.0f), matLookAt(camPos, target, {0,1,0}));
+
+    if (!studio) {
+        glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glUseProgram(g_skyProg);
+        glUniform3f(uSkySun, sunDir.x, sunDir.y, sunDir.z); glUniform3f(uSkyFwd, camFwd.x, camFwd.y, camFwd.z);
+        glUniform3f(uSkyRight, camRight.x, camRight.y, camRight.z); glUniform3f(uSkyUp, camUp.x, camUp.y, camUp.z);
+        glUniform1f(uSkyTan, std::tan(fovRad * 0.5f)); glUniform1f(uSkyAsp, aspect);
+        glBindVertexArray(g_skyVao); glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
+    }
+    float fogD = (g_app.cfg.fogDist == 0) ? 0.0050f : ((g_app.cfg.fogDist == 2) ? 0.0012f : 0.0024f);
+    glUseProgram(g_mainProg); glUniformMatrix4fv(uVP, 1, GL_FALSE, vp.m); glUniformMatrix4fv(uLS, 1, GL_FALSE, lightSpace.m);
+    glUniform3f(uSun, sunDir.x, sunDir.y, sunDir.z); glUniform3f(uCam, camPos.x, camPos.y, camPos.z);
+    glUniform1f(uFogD, fogD); glUniform1i(uShMode, g_app.cfg.shadowQ); glUniform1i(uStudio, studio ? 1 : 0);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
+    if (studio) {
+        dBox(true, 0, -0.02f, 0, 80.0f, 0.04f, 80.0f, 1, 1, 1, 0.0f, 3);
+        drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain);
+    } else drawWorld(true, tz);
+
+    if (g_msaaActive) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, g_msaaFbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_sceneFbo);
+        glBlitFramebuffer(0, 0, rw, rh, 0, 0, rw, rh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, g_app.width, g_app.height);
+    glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+    glUseProgram(g_postProg);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_sceneTex); glUniform1i(uPostTex, 0);
+    glUniform2f(uPostInv, 1.0f / static_cast<float>(rw), 1.0f / static_cast<float>(rh));
+    glUniform1i(uPostFxaa, (g_app.cfg.aaMode == 1 || (g_app.cfg.aaMode == 2 && !g_msaaActive)) ? 1 : 0);
+    glBindVertexArray(g_postVao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    glEnable(GL_CULL_FACE); glEnable(GL_DEPTH_TEST); glBindVertexArray(0);
+}

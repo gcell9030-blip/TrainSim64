@@ -1,0 +1,563 @@
+#include "sim.h"
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+const char* kUiVS = R"(#version 300 es
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aCol;
+layout(location = 3) in vec4 aParam;
+layout(location = 4) in float aType;
+uniform vec2 uScreen;
+out vec2 vUv; out vec4 vCol, vParam; out float vType;
+void main() {
+    vec2 ndc = vec2((aPos.x / uScreen.x) * 2.0 - 1.0, 1.0 - (aPos.y / uScreen.y) * 2.0);
+    gl_Position = vec4(ndc, 0.0, 1.0);
+    vUv = aUv; vCol = aCol; vParam = aParam; vType = aType;
+}
+)";
+
+const char* kUiFS = R"(#version 300 es
+precision mediump float;
+uniform sampler2D uFontTex;
+in vec2 vUv; in vec4 vCol, vParam; in float vType;
+out vec4 fragColor;
+float sdRoundBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+void main() {
+    if (vType < 0.5) {
+        fragColor = vec4(vCol.rgb, vCol.a * texture(uFontTex, vUv).r);
+    } else if (vType < 1.5) {
+        float r = min(vParam.z, min(vParam.x, vParam.y));
+        float d = sdRoundBox(vUv, vParam.xy, r);
+        float aa = max(fwidth(d), 0.65);
+        float a = (vParam.w <= 0.001)
+            ? (1.0 - smoothstep(-aa * 0.5, aa * 0.5, d))
+            : (1.0 - smoothstep(vParam.w * 0.5 - aa * 0.5, vParam.w * 0.5 + aa * 0.5, abs(d + vParam.w * 0.5)));
+        fragColor = vec4(vCol.rgb, vCol.a * a);
+    } else {
+        fragColor = vCol;
+    }
+}
+)";
+
+struct UiVert { float x, y, u, v, r, g, b, a, px, py, pz, pw, type; };
+GLuint g_uiVao = 0, g_uiVbo = 0, g_uiProg = 0, g_fontTex = 0;
+GLint uUiScreen = -1, uUiFont = -1;
+std::vector<UiVert> g_verts;
+float g_adv[192];
+bool g_fontReady = false;
+int g_fontW = 1024, g_fontH = 768;
+
+int g_leverPid[5] = {-1, -1, -1, -1, -1};
+int g_camPid0 = -1, g_camPid1 = -1;
+float g_camX0 = 0, g_camY0 = 0, g_pinchDist = -1;
+
+struct Rect { float x, y, w, h; };
+bool inRect(const Rect& r, float x, float y) { return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
+
+void uiTri(float x0, float y0, float u0, float v0, float x1, float y1, float u1, float v1,
+           float x2, float y2, float u2, float v2, float r, float g, float b, float a,
+           float px, float py, float pz, float pw, float tp) {
+    g_verts.push_back({x0,y0,u0,v0,r,g,b,a,px,py,pz,pw,tp});
+    g_verts.push_back({x1,y1,u1,v1,r,g,b,a,px,py,pz,pw,tp});
+    g_verts.push_back({x2,y2,u2,v2,r,g,b,a,px,py,pz,pw,tp});
+}
+void uiSolidTri(float x0, float y0, float x1, float y1, float x2, float y2, float r, float g, float b, float a) {
+    uiTri(x0,y0,0,0, x1,y1,0,0, x2,y2,0,0, r,g,b,a, 0,0,0,0, 2.0f);
+}
+void uiGradV(float x, float y, float w, float h, float r, float g, float b, float a0, float a1) {
+    g_verts.push_back({x,y,0,0,r,g,b,a0,0,0,0,0,2}); g_verts.push_back({x+w,y,0,0,r,g,b,a0,0,0,0,0,2}); g_verts.push_back({x+w,y+h,0,0,r,g,b,a1,0,0,0,0,2});
+    g_verts.push_back({x,y,0,0,r,g,b,a0,0,0,0,0,2}); g_verts.push_back({x+w,y+h,0,0,r,g,b,a1,0,0,0,0,2}); g_verts.push_back({x,y+h,0,0,r,g,b,a1,0,0,0,0,2});
+}
+void uiRRect(float x, float y, float w, float h, float rad, float r, float g, float b, float a, float border = 0.0f) {
+    float hw = w * 0.5f, hh = h * 0.5f, pad = 2.0f;
+    float x0 = x - pad, y0 = y - pad, x1 = x + w + pad, y1 = y + h + pad;
+    float u0 = -hw - pad, v0 = -hh - pad, u1 = hw + pad, v1 = hh + pad;
+    uiTri(x0,y0,u0,v0, x1,y0,u1,v0, x1,y1,u1,v1, r,g,b,a, hw,hh,rad,border, 1.0f);
+    uiTri(x0,y0,u0,v0, x1,y1,u1,v1, x0,y1,u0,v1, r,g,b,a, hw,hh,rad,border, 1.0f);
+}
+void uiCircle(float cx, float cy, float rad, float r, float g, float b, float a, float border = 0.0f) {
+    uiRRect(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f, rad, r, g, b, a, border);
+}
+
+float textWidth(const char* s, float pxH, bool bold) {
+    if (!g_fontReady) return 0.0f;
+    float sc = pxH / 42.0f, w = 0.0f; int base = bold ? 96 : 0;
+    for (const char* p = s; *p; ++p) {
+        int c = static_cast<unsigned char>(*p);
+        if (c >= 32 && c <= 126) w += g_adv[base + (c - 32)] * sc;
+    }
+    return w;
+}
+void uiText(const char* s, float x, float cy, float pxH, int align, bool bold,
+            float r, float g, float b, float a, bool shadow = true) {
+    if (!g_fontReady || !s || !*s) return;
+    float sc = pxH / 42.0f, tw = textWidth(s, pxH, bold), sx = x;
+    if (align == 1) sx -= tw * 0.5f; else if (align == 2) sx -= tw;
+    int base = bold ? 96 : 0;
+    float yTop = cy - 31.0f * sc;
+    int passes = shadow ? 2 : 1;
+    for (int pass = 0; pass < passes; ++pass) {
+        bool isSh = shadow && (pass == 0);
+        float ox = isSh ? std::max(1.0f, pxH * 0.07f) : 0.0f, oy = ox;
+        float cr = isSh ? 0.02f : r, cg = isSh ? 0.03f : g, cb = isSh ? 0.05f : b, ca = isSh ? a * 0.65f : a;
+        float cur = sx;
+        for (const char* p = s; *p; ++p) {
+            int c = static_cast<unsigned char>(*p);
+            if (c < 32 || c > 126) continue;
+            int idx = base + (c - 32);
+            if (c > 32) {
+                int col = idx % 16, row = idx / 16;
+                float u0 = (col * 64.0f) / g_fontW, u1 = ((col + 1) * 64.0f) / g_fontW;
+                float v0 = (row * 64.0f) / g_fontH, v1 = ((row + 1) * 64.0f) / g_fontH;
+                float gx = cur - 6.0f * sc + ox, gy = yTop + oy, gs = 64.0f * sc;
+                uiTri(gx,gy,u0,v0, gx+gs,gy,u1,v0, gx+gs,gy+gs,u1,v1, cr,cg,cb,ca, 0,0,0,0, 0.0f);
+                uiTri(gx,gy,u0,v0, gx+gs,gy+gs,u1,v1, gx,gy+gs,u0,v1, cr,cg,cb,ca, 0,0,0,0, 0.0f);
+            }
+            cur += g_adv[idx] * sc;
+        }
+    }
+}
+
+struct Metrics { float u, w, h, slotW, rightEnd, trackTop, trackBot, iconY, camY, panelLeft, panelRight; };
+Metrics getM() {
+    Metrics m{}; m.w = static_cast<float>(g_app.width); m.h = static_cast<float>(g_app.height);
+    m.u = std::max(1.0f, std::min(m.h / 360.0f, m.w / 760.0f));
+    m.slotW = 42.0f * m.u; m.rightEnd = m.w - 14.0f * m.u;
+    m.trackBot = m.h - 28.0f * m.u; m.trackTop = m.h - 98.0f * m.u;
+    m.iconY = m.h - 135.0f * m.u; m.camY = m.h - 13.0f * m.u;
+    m.panelRight = m.rightEnd - 5.0f * m.slotW - 14.0f * m.u;
+    m.panelLeft = m.panelRight - 148.0f * m.u;
+    return m;
+}
+float slotCx(const Metrics& m, int i) { return m.rightEnd - (4 - i) * m.slotW - m.slotW * 0.5f; }
+Rect menuBtnRect(const Metrics& m, int i) { float u = m.u; return {22.0f*u, (108.0f + i * 62.0f)*u, 206.0f*u, 52.0f*u}; }
+Rect backBtnRect(const Metrics& m) { float u = m.u; return {m.w - 122.0f*u, m.h - 48.0f*u, 102.0f*u, 34.0f*u}; }
+
+void drawMainMenu(const Metrics& m) {
+    float u = m.u;
+    // Sleek dark metallic Trainz 12-inspired left dock
+    uiGradV(0, 0, m.w * 0.48f, m.h, 0.03f, 0.05f, 0.08f, 0.55f, 0.55f);
+    uiRRect(14*u, 14*u, 222*u, m.h - 28*u, 12*u, 0.07f, 0.09f, 0.13f, 0.84f);
+    uiRRect(14*u, 14*u, 222*u, m.h - 28*u, 12*u, 0.72f, 0.80f, 0.90f, 0.28f, 1.2f*u);
+    uiRRect(24*u, 72*u, 202*u, 2.5f*u, 1.2f*u, 0.22f, 0.62f, 0.96f, 0.95f);
+
+    uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
+    uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
+    uiText("SIMULATOR KERETA  ·  v0.3.0", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+
+    const char* titles[3] = {"RUTE", "RAILYARD", "OPTIONS"};
+    const char* subs[3] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Anti-aliasing, shadow & FPS"};
+    for (int i = 0; i < 3; ++i) {
+        Rect r = menuBtnRect(m, i);
+        bool pr = (g_app.pressBtn == 10 + i);
+        uiRRect(r.x, r.y, r.w, r.h, 8*u, pr ? 0.18f : 0.12f, pr ? 0.42f : 0.16f, pr ? 0.70f : 0.22f, pr ? 0.96f : 0.88f);
+        uiRRect(r.x, r.y, r.w, r.h, 8*u, pr ? 0.42f : 0.76f, pr ? 0.78f : 0.84f, pr ? 1.0f : 0.92f, pr ? 0.9f : 0.24f, 1.0f*u);
+        uiRRect(r.x + 2*u, r.y + 8*u, 4*u, r.h - 16*u, 2*u, i == 0 ? 0.25f : (i == 1 ? 0.95f : 0.56f),
+                i == 0 ? 0.72f : (i == 1 ? 0.65f : 0.68f), i == 0 ? 1.0f : (i == 1 ? 0.18f : 0.84f), 0.95f);
+        uiText(titles[i], r.x + 16*u, r.y + 20*u, 15.5f*u, 0, true, 0.97f, 0.98f, 1.0f, 1.0f);
+        uiText(subs[i], r.x + 16*u, r.y + 38*u, 9.2f*u, 0, false, 0.72f, 0.79f, 0.88f, 0.86f, false);
+        uiText(">", r.x + r.w - 14*u, r.y + r.h * 0.5f, 16*u, 1, true, 0.60f, 0.78f, 0.96f, 0.85f, false);
+    }
+
+    // Active train pill at bottom of menu dock
+    uiRRect(24*u, m.h - 56*u, 202*u, 32*u, 6*u, 0.05f, 0.07f, 0.10f, 0.75f);
+    uiText("ARMADA AKTIF", 34*u, m.h - 46*u, 7.6f*u, 0, true, 0.52f, 0.74f, 0.96f, 0.9f, false);
+    uiText(kTrains[g_app.selectedTrain].name, 34*u, m.h - 33*u, 10.5f*u, 0, true, 0.94f, 0.96f, 0.98f, 0.95f, false);
+}
+
+void drawRoutes(const Metrics& m) {
+    float u = m.u;
+    uiGradV(0, 0, m.w, m.h, 0.02f, 0.04f, 0.07f, 0.52f, 0.62f);
+    float px = 28*u, py = 24*u, pw = m.w - 56*u, ph = m.h - 48*u;
+    uiRRect(px, py, pw, ph, 12*u, 0.07f, 0.09f, 0.13f, 0.90f);
+    uiRRect(px, py, pw, ph, 12*u, 0.72f, 0.80f, 0.90f, 0.28f, 1.2f*u);
+    uiText("PILIH RUTE", px + 20*u, py + 28*u, 18*u, 0, true, 0.96f, 0.98f, 1.0f, 1.0f);
+    uiRRect(px + 20*u, py + 46*u, pw - 40*u, 1.5f*u, 0.8f*u, 0.24f, 0.64f, 0.98f, 0.80f);
+
+    // Built-in test route card
+    float cx = px + 20*u, cy = py + 62*u, cw = pw - 40*u, ch = 88*u;
+    uiRRect(cx, cy, cw, ch, 9*u, 0.13f, 0.20f, 0.30f, 0.92f);
+    uiRRect(cx, cy, cw, ch, 9*u, 0.30f, 0.72f, 1.0f, 0.85f, 1.5f*u);
+    uiText("Test Track 1067 mm - Jalur LAA", cx + 18*u, cy + 26*u, 15*u, 0, true, 0.98f, 0.99f, 1.0f, 1.0f);
+    uiText("Loop 1.6 km  |  Lebar Rel 1067 mm  |  Batas 50 / 70 / 80 KM/H  |  Siap Add-on",
+           cx + 18*u, cy + 50*u, 10.5f*u, 0, false, 0.74f, 0.82f, 0.92f, 0.92f, false);
+    char tBuf[96]; std::snprintf(tBuf, sizeof(tBuf), "Armada: %s (%s)", kTrains[g_app.selectedTrain].name, kTrains[g_app.selectedTrain].spec);
+    uiText(tBuf, cx + 18*u, cy + 70*u, 10.5f*u, 0, true, 0.98f, 0.80f, 0.30f, 0.96f, false);
+
+    uiRRect(cx, cy + ch + 14*u, cw, 56*u, 9*u, 0.09f, 0.11f, 0.15f, 0.70f);
+    uiRRect(cx, cy + ch + 14*u, cw, 56*u, 9*u, 0.6f, 0.68f, 0.78f, 0.18f, 1.0f*u);
+    uiText("Slot Add-on Rute (Segera: Loader .glb / .obj / .cdp)", cx + 18*u, cy + ch + 42*u, 11*u, 0, false, 0.65f, 0.72f, 0.82f, 0.78f, false);
+
+    Rect go = {m.w - 240*u, m.h - 48*u, 108*u, 34*u};
+    uiRRect(go.x, go.y, go.w, go.h, 7*u, 0.15f, 0.56f, 0.92f, 0.96f);
+    uiText("MULAI", go.x + go.w*0.5f, go.y + go.h*0.5f, 12.5f*u, 1, true, 1, 1, 1, 1);
+
+    Rect bk = backBtnRect(m);
+    uiRRect(bk.x, bk.y, bk.w, bk.h, 7*u, 0.18f, 0.22f, 0.28f, 0.94f);
+    uiRRect(bk.x, bk.y, bk.w, bk.h, 7*u, 0.75f, 0.82f, 0.90f, 0.30f, 1.0f*u);
+    uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 11.5f*u, 1, true, 0.95f, 0.97f, 1.0f, 1.0f);
+}
+
+void drawRailyard(const Metrics& m) {
+    float u = m.u;
+    // Left dark list sidebar contrasting cleanly against pure white studio backdrop
+    uiRRect(14*u, 14*u, 206*u, m.h - 28*u, 12*u, 0.08f, 0.10f, 0.14f, 0.90f);
+    uiRRect(14*u, 14*u, 206*u, m.h - 28*u, 12*u, 0.0f, 0.0f, 0.0f, 0.14f, 1.0f*u);
+    uiText("RAILYARD", 26*u, 36*u, 17*u, 0, true, 0.97f, 0.98f, 1.0f, 1.0f);
+    uiText("Geser latar putih untuk putar 360", 26*u, 54*u, 8.2f*u, 0, false, 0.68f, 0.76f, 0.86f, 0.85f, false);
+    uiRRect(24*u, 64*u, 186*u, 1.5f*u, 0.8f*u, 0.95f, 0.65f, 0.18f, 0.90f);
+
+    for (int i = 0; i < kTrainCount; ++i) {
+        Rect r = {22*u, (78.0f + i * 62.0f)*u, 190*u, 54*u};
+        bool sel = (i == g_app.selectedTrain);
+        uiRRect(r.x, r.y, r.w, r.h, 8*u, sel ? 0.16f : 0.12f, sel ? 0.44f : 0.15f, sel ? 0.76f : 0.20f, sel ? 0.96f : 0.85f);
+        uiRRect(r.x, r.y, r.w, r.h, 8*u, sel ? 0.42f : 0.75f, sel ? 0.80f : 0.82f, sel ? 1.0f : 0.90f, sel ? 0.95f : 0.18f, 1.1f*u);
+        uiText(kTrains[i].name, r.x + 12*u, r.y + 19*u, 11.5f*u, 0, true, 1, 1, 1, 1);
+        uiText(kTrains[i].sub, r.x + 12*u, r.y + 36*u, 8.6f*u, 0, false, 0.78f, 0.85f, 0.94f, 0.88f, false);
+    }
+
+    // Bottom info & controls floating subtly on white studio
+    float bx = 232*u, bw = m.w - bx - 14*u;
+    uiRRect(bx, m.h - 54*u, bw, 40*u, 9*u, 0.08f, 0.10f, 0.14f, 0.88f);
+    uiText(kTrains[g_app.selectedTrain].name, bx + 14*u, m.h - 40*u, 12*u, 0, true, 1, 1, 1, 1);
+    uiText(kTrains[g_app.selectedTrain].spec, bx + 14*u, m.h - 24*u, 9.0f*u, 0, false, 0.76f, 0.84f, 0.94f, 0.90f, false);
+
+    Rect lp = {m.w - 224*u, m.h - 48*u, 94*u, 28*u};
+    uiRRect(lp.x, lp.y, lp.w, lp.h, 6*u, g_app.headlightOn ? 0.78f : 0.22f, g_app.headlightOn ? 0.58f : 0.26f, g_app.headlightOn ? 0.12f : 0.32f, 0.96f);
+    uiText(g_app.headlightOn ? "LAMPU: ON" : "LAMPU: OFF", lp.x + lp.w*0.5f, lp.y + lp.h*0.5f, 9.2f*u, 1, true, 1, 1, 1, 1, false);
+
+    Rect bk = {m.w - 120*u, m.h - 48*u, 96*u, 28*u};
+    uiRRect(bk.x, bk.y, bk.w, bk.h, 6*u, 0.18f, 0.22f, 0.28f, 0.95f);
+    uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 10*u, 1, true, 1, 1, 1, 1, false);
+}
+
+void drawOptions(const Metrics& m) {
+    float u = m.u;
+    uiGradV(0, 0, m.w, m.h, 0.02f, 0.04f, 0.07f, 0.56f, 0.66f);
+    float px = 26*u, py = 20*u, pw = m.w - 52*u, ph = m.h - 40*u;
+    uiRRect(px, py, pw, ph, 12*u, 0.07f, 0.09f, 0.13f, 0.92f);
+    uiRRect(px, py, pw, ph, 12*u, 0.72f, 0.80f, 0.90f, 0.28f, 1.2f*u);
+    uiText("OPTIONS  -  GRAFIS & SIMULASI", px + 20*u, py + 26*u, 16.5f*u, 0, true, 0.96f, 0.98f, 1.0f, 1.0f);
+    uiRRect(px + 20*u, py + 43*u, pw - 40*u, 1.5f*u, 0.8f*u, 0.24f, 0.64f, 0.98f, 0.80f);
+
+    const char* labels[8] = {"ANTI-ALIASING", "KUALITAS SHADOW", "SKALA RENDER", "JARAK KABUT",
+                             "DETAIL DUNIA", "TARGET FPS", "UNIT KECEPATAN", "SUARA KLAKSON"};
+    const char* vals[8] = {
+        g_app.cfg.aaMode == 0 ? "OFF" : (g_app.cfg.aaMode == 1 ? "FXAA" : "MSAA 4X"),
+        g_app.cfg.shadowQ == 0 ? "OFF" : (g_app.cfg.shadowQ == 1 ? "LOW 512" : (g_app.cfg.shadowQ == 2 ? "MED 1024" : "HIGH 2048")),
+        g_app.cfg.renderScale == 0 ? "75%" : "100%",
+        g_app.cfg.fogDist == 0 ? "DEKAT" : (g_app.cfg.fogDist == 1 ? "NORMAL" : "JAUH"),
+        g_app.cfg.detail == 0 ? "LOW" : "HIGH",
+        g_app.cfg.fpsCap == 0 ? "30 FPS" : "60 FPS",
+        g_app.cfg.unitMph == 0 ? "KM/H" : "MPH",
+        g_app.cfg.soundOn == 0 ? "OFF" : "ON"
+    };
+    float colGap = 18*u, cw = (pw - 40*u - colGap) * 0.5f, rh = 44*u, gapY = 10*u;
+    for (int i = 0; i < 8; ++i) {
+        int col = i / 4, row = i % 4;
+        float rx = px + 20*u + col * (cw + colGap), ry = py + 56*u + row * (rh + gapY);
+        uiRRect(rx, ry, cw, rh, 8*u, 0.11f, 0.14f, 0.19f, 0.90f);
+        uiRRect(rx, ry, cw, rh, 8*u, 0.72f, 0.80f, 0.90f, 0.18f, 1.0f*u);
+        uiText(labels[i], rx + 12*u, ry + rh*0.5f, 10.5f*u, 0, true, 0.86f, 0.90f, 0.96f, 0.95f, false);
+        float vw = 104*u, vx = rx + cw - vw - 10*u;
+        uiRRect(vx, ry + 7*u, vw, rh - 14*u, 6*u, 0.16f, 0.42f, 0.72f, 0.95f);
+        uiText("<", vx + 10*u, ry + rh*0.5f, 12*u, 1, true, 1, 1, 1, 0.85f, false);
+        uiText(vals[i], vx + vw*0.5f, ry + rh*0.5f, 10.2f*u, 1, true, 1, 1, 1, 1.0f, false);
+        uiText(">", vx + vw - 10*u, ry + rh*0.5f, 12*u, 1, true, 1, 1, 1, 0.85f, false);
+    }
+
+    Rect df = {px + 20*u, m.h - 50*u, 132*u, 32*u};
+    uiRRect(df.x, df.y, df.w, df.h, 7*u, 0.24f, 0.19f, 0.15f, 0.92f);
+    uiRRect(df.x, df.y, df.w, df.h, 7*u, 0.95f, 0.65f, 0.25f, 0.45f, 1.0f*u);
+    uiText("RESET DEFAULT", df.x + df.w*0.5f, df.y + df.h*0.5f, 9.8f*u, 1, true, 1, 0.92f, 0.80f, 1, false);
+
+    Rect bk = backBtnRect(m);
+    uiRRect(bk.x, bk.y, bk.w, bk.h, 7*u, 0.16f, 0.54f, 0.90f, 0.96f);
+    uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 11.2f*u, 1, true, 1, 1, 1, 1);
+}
+
+void drawDriveHud(const Metrics& m) {
+    float u = m.u;
+    uiGradV(0, 0, m.w, 38*u, 0.02f, 0.03f, 0.06f, 0.52f, 0.0f);
+    uiGradV(0, m.h - 158*u, m.w, 158*u, 0.02f, 0.03f, 0.06f, 0.0f, 0.72f);
+
+    // Top-left Menu pill + info
+    Rect mb = {12*u, 8*u, 64*u, 24*u};
+    uiRRect(mb.x, mb.y, mb.w, mb.h, 6*u, 0.09f, 0.12f, 0.16f, 0.80f);
+    uiRRect(mb.x, mb.y, mb.w, mb.h, 6*u, 0.8f, 0.86f, 0.94f, 0.35f, 1.0f*u);
+    uiText("MENU", mb.x + mb.w*0.5f, mb.y + mb.h*0.5f, 9.8f*u, 1, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
+
+    const char* camNames[3] = {"ORBIT", "KAB", "CHASE"};
+    char topBuf[72], clkBuf[16];
+    std::snprintf(topBuf, sizeof(topBuf), "%s  ·  %s  ·  %.2f km", kTrains[g_app.selectedTrain].name, camNames[g_app.camMode], std::max(0.0f, g_app.distMeters) / 1000.0f);
+    uiText(topBuf, 84*u, 20*u, 10.5f*u, 0, true, 0.95f, 0.97f, 1.0f, 0.95f);
+    std::snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d", g_app.clockH.load(), g_app.clockM.load());
+    uiText(clkBuf, m.w - 14*u, 20*u, 12*u, 2, true, 0.96f, 0.98f, 1.0f, 0.95f);
+
+    // Driver portrait & smooth scrolling track strip
+    float ax = 14*u, ay = m.h - 54*u, aw = 42*u;
+    uiRRect(ax, ay, aw, aw, 7*u, 0.08f, 0.11f, 0.15f, 0.78f);
+    uiRRect(ax, ay, aw, aw, 7*u, 0.85f, 0.90f, 0.96f, 0.35f, 1.0f*u);
+    uiCircle(ax + aw*0.5f, ay + 17*u, 7.2f*u, 0.87f, 0.75f, 0.64f, 1.0f);
+    uiRRect(ax + 12*u, ay + 8*u, 18*u, 6*u, 2.5f*u, 0.16f, 0.30f, 0.50f, 1.0f);
+    uiRRect(ax + 8*u, ay + 26*u, 26*u, 12*u, 5*u, 0.14f, 0.25f, 0.42f, 1.0f);
+
+    float sx = ax + aw + 12*u, ex = m.panelLeft - 14*u;
+    if (ex - sx > 80*u) {
+        float lineY = m.h - 23*u, spanM = 1200.0f, pxM = (ex - sx) / spanM, baseD = std::max(0.0f, g_app.distMeters);
+        uiRRect(sx, lineY - 1.0f*u, ex - sx, 2.0f*u, 1.0f*u, 1, 1, 1, 0.85f);
+        for (float d = std::ceil(baseD / 200.0f) * 200.0f; d <= baseD + spanM; d += 200.0f) {
+            float tx = sx + (d - baseD) * pxM;
+            uiRRect(tx - 0.6f*u, lineY - 15*u, 1.2f*u, 19*u, 0.5f*u, 1, 1, 1, 0.30f);
+            char db[16]; std::snprintf(db, sizeof(db), "%.1f", d / 1000.0f);
+            uiText(db, tx, lineY + 12*u, 8.8f*u, 1, false, 0.90f, 0.93f, 0.96f, 0.82f, false);
+        }
+        int cs = static_cast<int>(std::floor(baseD / 1600.0f));
+        const float offs[3] = {0, 600, 1000}; const char* lm[3] = {"70", "50", "80"};
+        for (int cy = cs; cy <= cs + 2; ++cy) for (int k = 0; k < 3; ++k) {
+            float d = cy * 1600.0f + offs[k]; if (d < baseD || d > baseD + spanM) continue;
+            float tx = sx + (d - baseD) * pxM;
+            uiRRect(tx - 0.9f*u, lineY - 24*u, 1.8f*u, 24*u, 0.8f*u, 1.0f, 0.84f, 0.28f, 0.90f);
+            uiText(lm[k], tx, lineY - 31*u, 9.2f*u, 1, true, 1.0f, 0.86f, 0.32f, 0.96f);
+        }
+        for (float d = std::ceil(baseD / 400.0f) * 400.0f; d <= baseD + spanM; d += 400.0f) {
+            float tx = sx + (d - baseD) * pxM;
+            uiCircle(tx, lineY, 5.5f*u, 0.16f, 0.92f, 0.38f, 0.36f);
+            uiCircle(tx, lineY, 2.8f*u, 0.24f, 1.0f, 0.46f, 1.0f);
+        }
+        uiSolidTri(sx - 2*u, lineY - 5*u, sx + 6.5f*u, lineY, sx - 2*u, lineY + 5*u, 1, 1, 1, 1);
+    }
+
+    // Crisp proportional speedometer & rounded 2x3 gauge boxes
+    float mul = g_app.cfg.unitMph ? 0.621371f : 1.0f;
+    int spdI = static_cast<int>(std::round(std::abs(g_app.speedMps) * 3.6f * mul));
+    int limI = static_cast<int>(std::round(routeSpeedLimit(g_app.distMeters) * mul));
+    char sb[16], lb[16]; std::snprintf(sb, sizeof(sb), "%d", spdI); std::snprintf(lb, sizeof(lb), "/ %d", limI);
+    uiText(sb, m.panelLeft + 74*u, m.h - 79*u, 40*u, 2, true, 1, 1, 1, 1);
+    uiText(lb, m.panelLeft + 80*u, m.h - 78*u, 17*u, 0, false, 0.86f, 0.90f, 0.95f, 0.88f);
+    uiText(g_app.cfg.unitMph ? "MPH" : "KM/H", m.panelLeft + 82*u, m.h - 62*u, 9.2f*u, 0, true, 0.78f, 0.85f, 0.94f, 0.82f, false);
+
+    char vCs[12], vMr[12], vTl[12], vBc[12], vEq[12], vTp[12];
+    char rC = g_app.leverVal[0] == 2 ? 'F' : (g_app.leverVal[0] == 1 ? 'N' : 'R');
+    std::snprintf(vCs, sizeof(vCs), "%c-%d", rC, g_app.leverVal[1]);
+    std::snprintf(vMr, sizeof(vMr), "%d", (int)std::round(g_app.mrPsi));
+    std::snprintf(vTl, sizeof(vTl), "%d", (int)std::round(g_app.loadVal));
+    std::snprintf(vBc, sizeof(vBc), "%d", (int)std::round(g_app.bcPsi));
+    std::snprintf(vEq, sizeof(vEq), "%d", (int)std::round(g_app.eqPsi));
+    std::snprintf(vTp, sizeof(vTp), "%d", (int)std::round(g_app.tpPsi));
+    const char* gl[3][2] = {{"CS","MR"},{"TL","BC"},{"EQ","TP"}};
+    const char* gv[3][2] = {{vCs,vMr},{vTl,vBc},{vEq,vTp}};
+    float bw = 72*u, bh = 15.5f*u, gap = 4*u;
+    for (int r = 0; r < 3; ++r) for (int c = 0; c < 2; ++c) {
+        float bx = m.panelLeft + c * (bw + gap), by = m.h - 54*u + r * (bh + 3*u);
+        uiRRect(bx, by, bw, bh, 4*u, 0.06f, 0.08f, 0.12f, 0.74f);
+        uiRRect(bx, by, bw, bh, 4*u, 0.82f, 0.88f, 0.96f, 0.24f, 0.9f*u);
+        uiText(gl[r][c], bx + 6*u, by + bh*0.5f, 8.8f*u, 0, true, 0.70f, 0.80f, 0.92f, 0.86f, false);
+        uiText(gv[r][c], bx + bw - 6*u, by + bh*0.5f, 9.6f*u, 2, true, 1, 1, 1, 0.98f, false);
+    }
+
+    // Spaced circular action buttons above levers (zero overlap)
+    const char* bTags[5] = {"LMP","KLK","RST","EMG","CAM"};
+    for (int i = 0; i < 5; ++i) {
+        float cx = slotCx(m, i);
+        float br = 0.08f, bg = 0.10f, bb = 0.14f, ba = 0.72f;
+        if (i == 0 && g_app.headlightOn) { br = 0.82f; bg = 0.62f; bb = 0.14f; ba = 0.92f; }
+        else if (i == 1 && g_app.hornFlash > 0) { br = 0.18f; bg = 0.56f; bb = 0.92f; ba = 0.94f; }
+        else if (i == 3 && g_app.leverVal[3] == 4) { br = 0.88f; bg = 0.20f; bb = 0.18f; ba = 0.96f; }
+        uiCircle(cx, m.iconY, 12*u, br, bg, bb, ba);
+        uiCircle(cx, m.iconY, 12*u, 0.9f, 0.94f, 1.0f, 0.30f, 1.0f*u);
+        uiText(bTags[i], cx, m.iconY, 7.6f*u, 1, true, 1, 1, 1, 0.98f, false);
+    }
+
+    const int maxV[5] = {2,8,8,4,20}; const bool inv[5] = {false,false,false,true,false};
+    const char* trnN[5] = {"REL","LAP","INI","APP","EMG"};
+    float span = m.trackBot - m.trackTop;
+    for (int i = 0; i < 5; ++i) {
+        float cx = slotCx(m, i); char vs[12];
+        if (i == 0) std::snprintf(vs, sizeof(vs), "%s", g_app.leverVal[0]==2?"FWD":(g_app.leverVal[0]==1?"N":"REV"));
+        else if (i == 1) std::snprintf(vs, sizeof(vs), "%d", g_app.leverVal[1]);
+        else if (i == 2) { if (g_app.leverVal[2]==0) std::snprintf(vs,sizeof(vs),"OFF"); else std::snprintf(vs,sizeof(vs),"D%d",g_app.leverVal[2]); }
+        else if (i == 3) std::snprintf(vs, sizeof(vs), "%s", trnN[g_app.leverVal[3]]);
+        else std::snprintf(vs, sizeof(vs), "%d%%", g_app.leverVal[4] * 5);
+        bool emR = (i == 3 && g_app.leverVal[3] == 4);
+        uiText(vs, cx, m.trackTop - 13*u, 9.6f*u, 1, true, 1.0f, emR?0.36f:1.0f, emR?0.36f:1.0f, 0.98f);
+        uiRRect(cx - 2.6f*u, m.trackTop, 5.2f*u, span, 2.6f*u, 0.08f, 0.10f, 0.14f, 0.72f);
+
+        float ratio = g_app.leverVal[i] / (float)maxV[i];
+        float hy = inv[i] ? (m.trackTop + ratio * span) : (m.trackBot - ratio * span);
+        float fr = i==1?0.26f:(i==2?1.0f:(i==3?0.92f:0.84f)), fg = i==1?0.74f:(i==2?0.72f:(i==3?0.22f:0.88f)), fb = i==1?0.98f:(i==2?0.26f:(i==3?0.20f:0.92f));
+        if (inv[i]) uiRRect(cx - 2.2f*u, m.trackTop, 4.4f*u, std::max(1.0f, hy - m.trackTop), 2.2f*u, fr, fg, fb, 0.88f);
+        else uiRRect(cx - 2.2f*u, hy, 4.4f*u, std::max(1.0f, m.trackBot - hy), 2.2f*u, fr, fg, fb, 0.88f);
+        int ticks = (i == 4) ? 4 : maxV[i];
+        for (int t = 0; t <= ticks; ++t) uiRRect(cx - 7*u, m.trackTop + (t/(float)ticks)*span - 0.6f*u, 14*u, 1.2f*u, 0.5f*u, 1,1,1,0.44f);
+        if (i == 3) {
+            uiSolidTri(cx - 10*u, hy - 5*u, cx + 10*u, hy - 5*u, cx + 6.5f*u, hy + 6*u, 0.92f, 0.20f, 0.18f, 1);
+            uiSolidTri(cx - 10*u, hy - 5*u, cx + 6.5f*u, hy + 6*u, cx - 6.5f*u, hy + 6*u, 0.92f, 0.20f, 0.18f, 1);
+        } else {
+            uiRRect(cx - 10.5f*u, hy - 4.4f*u, 21*u, 8.8f*u, 3.0f*u, 0.94f, 0.96f, 0.98f, 1);
+            uiRRect(cx - 7*u, hy - 0.7f*u, 14*u, 1.4f*u, 0.7f*u, 0.18f, 0.22f, 0.28f, 1);
+        }
+    }
+    float tabL = m.rightEnd - 5*m.slotW, tabW = (5*m.slotW)/3.0f;
+    for (int i = 0; i < 3; ++i) {
+        bool act = (i == g_app.camMode);
+        if (act) uiRRect(tabL + tabW*i + 5*u, m.camY - 9*u, tabW - 10*u, 17*u, 5*u, 0.16f, 0.48f, 0.80f, 0.65f);
+        uiText(camNames[i], tabL + tabW*(i+0.5f), m.camY, 8.8f*u, 1, true, act?1.0f:0.86f, act?1.0f:0.90f, act?1.0f:0.94f, act?1.0f:0.62f, false);
+    }
+}
+
+void uiInit() {
+    g_uiProg = linkProgram(kUiVS, kUiFS);
+    uUiScreen = glGetUniformLocation(g_uiProg, "uScreen"); uUiFont = glGetUniformLocation(g_uiProg, "uFontTex");
+    glGenVertexArrays(1, &g_uiVao); glGenBuffers(1, &g_uiVbo);
+    glBindVertexArray(g_uiVao); glBindBuffer(GL_ARRAY_BUFFER, g_uiVbo);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(8));
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(16));
+    glEnableVertexAttribArray(3); glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(32));
+    glEnableVertexAttribArray(4); glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(48));
+    glBindVertexArray(0);
+    for (int i = 0; i < 192; ++i) g_adv[i] = 22.0f;
+}
+void uiUploadFont(const unsigned char* alpha, int w, int h, const float* advances, int advCount) {
+    g_fontW = w; g_fontH = h;
+    if (!g_fontTex) glGenTextures(1, &g_fontTex);
+    glBindTexture(GL_TEXTURE_2D, g_fontTex); glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, alpha);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    for (int i = 0; i < std::min(192, advCount); ++i) g_adv[i] = advances[i];
+    g_fontReady = true;
+}
+void uiDraw() {
+    Metrics m = getM(); g_verts.clear();
+    if (g_app.screen == SCR_MENU) drawMainMenu(m);
+    else if (g_app.screen == SCR_ROUTES) drawRoutes(m);
+    else if (g_app.screen == SCR_RAILYARD) drawRailyard(m);
+    else if (g_app.screen == SCR_OPTIONS) drawOptions(m);
+    else drawDriveHud(m);
+
+    glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(g_uiProg); glUniform2f(uUiScreen, m.w, m.h);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_fontTex); glUniform1i(uUiFont, 0);
+    glBindVertexArray(g_uiVao); glBindBuffer(GL_ARRAY_BUFFER, g_uiVbo);
+    glBufferData(GL_ARRAY_BUFFER, g_verts.size() * sizeof(UiVert), g_verts.data(), GL_DYNAMIC_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(g_verts.size()));
+    glBindVertexArray(0); glDisable(GL_BLEND); glEnable(GL_CULL_FACE); glEnable(GL_DEPTH_TEST);
+}
+
+void updateLever(const Metrics& m, int lv, float y) {
+    const int maxV[5] = {2,8,8,4,20}; const bool inv[5] = {false,false,false,true,false};
+    float sp = m.trackBot - m.trackTop, f = inv[lv] ? std::clamp((y - m.trackTop)/sp,0.0f,1.0f) : std::clamp((m.trackBot - y)/sp,0.0f,1.0f);
+    g_app.leverVal[lv] = static_cast<int>(std::lround(f * maxV[lv]));
+}
+bool uiHandleBack() { if (g_app.screen == SCR_MENU) return false; g_app.screen = SCR_MENU; g_app.pressBtn = -1; return true; }
+
+void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float* xs, const float* ys) {
+    Metrics m = getM(); float u = m.u;
+    if (action == 0 || action == 5) {
+        if (aIdx < 0 || aIdx >= count) return;
+        int pid = ids[aIdx]; float x = xs[aIdx], y = ys[aIdx];
+        if (g_app.screen == SCR_MENU) {
+            for (int i = 0; i < 3; ++i) if (inRect(menuBtnRect(m, i), x, y)) { g_app.pressBtn = 10 + i; return; }
+            return;
+        }
+        if (g_app.screen == SCR_ROUTES) {
+            if (inRect({m.w - 240*u, m.h - 48*u, 108*u, 34*u}, x, y)) { resetTrainState(); g_app.screen = SCR_DRIVE; }
+            else if (inRect(backBtnRect(m), x, y)) g_app.screen = SCR_MENU;
+            return;
+        }
+        if (g_app.screen == SCR_OPTIONS) {
+            float px = 26*u, py = 20*u, pw = m.w - 52*u, colGap = 18*u, cw = (pw - 40*u - colGap)*0.5f, rh = 44*u, gapY = 10*u;
+            for (int i = 0; i < 8; ++i) {
+                int col = i / 4, row = i % 4;
+                Rect r = {px + 20*u + col*(cw + colGap), py + 56*u + row*(rh + gapY), cw, rh};
+                if (inRect(r, x, y)) {
+                    Settings& c = g_app.cfg;
+                    if (i == 0) c.aaMode = (c.aaMode + 1) % 3;
+                    else if (i == 1) c.shadowQ = (c.shadowQ + 1) % 4;
+                    else if (i == 2) c.renderScale = 1 - c.renderScale;
+                    else if (i == 3) c.fogDist = (c.fogDist + 1) % 3;
+                    else if (i == 4) c.detail = 1 - c.detail;
+                    else if (i == 5) c.fpsCap = 1 - c.fpsCap;
+                    else if (i == 6) c.unitMph = 1 - c.unitMph;
+                    else c.soundOn = 1 - c.soundOn;
+                    g_app.cfgDirty = true; return;
+                }
+            }
+            if (inRect({px + 20*u, m.h - 50*u, 132*u, 32*u}, x, y)) { g_app.cfg = Settings{}; g_app.cfgDirty = true; }
+            else if (inRect(backBtnRect(m), x, y)) g_app.screen = SCR_MENU;
+            return;
+        }
+        if (g_app.screen == SCR_RAILYARD) {
+            for (int i = 0; i < kTrainCount; ++i) if (inRect({22*u, (78.0f + i * 62.0f)*u, 190*u, 54*u}, x, y)) { g_app.selectedTrain = i; return; }
+            if (inRect({m.w - 224*u, m.h - 48*u, 94*u, 28*u}, x, y)) { g_app.headlightOn = !g_app.headlightOn; return; }
+            if (inRect({m.w - 120*u, m.h - 48*u, 96*u, 28*u}, x, y)) { g_app.screen = SCR_MENU; return; }
+            if (x < 224*u) return;
+        } else {
+            if (inRect({12*u, 8*u, 64*u, 24*u}, x, y)) { g_app.screen = SCR_MENU; return; }
+            if (std::abs(y - m.iconY) <= 15*u) for (int i = 0; i < 5; ++i) if (std::abs(x - slotCx(m, i)) <= m.slotW*0.46f) {
+                if (i == 0) g_app.headlightOn = !g_app.headlightOn;
+                else if (i == 1) { g_app.hornFlash = 0.55f; if (g_app.cfg.soundOn) g_app.hornTrig = true; }
+                else if (i == 2) resetTrainState();
+                else if (i == 3) { g_app.leverVal[1] = 0; g_app.leverVal[3] = 4; }
+                else g_app.camMode = (g_app.camMode + 1) % 3;
+                return;
+            }
+            float tabL = m.rightEnd - 5*m.slotW;
+            if (y >= m.h - 22*u && x >= tabL && x <= m.rightEnd) { g_app.camMode = std::clamp((int)(((x - tabL)/(5*m.slotW))*3), 0, 2); return; }
+            if (y >= m.trackTop - 12*u && y <= m.trackBot + 12*u) for (int i = 0; i < 5; ++i)
+                if (std::abs(x - slotCx(m, i)) <= m.slotW*0.48f && g_leverPid[i] == -1) { g_leverPid[i] = pid; updateLever(m, i, y); return; }
+        }
+        if (g_camPid0 == -1) { g_camPid0 = pid; g_camX0 = x; g_camY0 = y; g_pinchDist = -1; }
+        else if (g_camPid1 == -1) { g_camPid1 = pid; for (int i = 0; i < count; ++i) if (ids[i] == g_camPid0) { g_pinchDist = std::hypot(xs[i]-x, ys[i]-y); break; } }
+        return;
+    }
+    if (action == 2) {
+        int i0 = -1, i1 = -1;
+        for (int i = 0; i < count; ++i) {
+            if (g_app.screen == SCR_DRIVE) for (int lv = 0; lv < 5; ++lv) if (g_leverPid[lv] == ids[i]) updateLever(m, lv, ys[i]);
+            if (ids[i] == g_camPid0) i0 = i; if (ids[i] == g_camPid1) i1 = i;
+        }
+        if (i0 >= 0 && i1 >= 0) {
+            float d = std::hypot(xs[i0]-xs[i1], ys[i0]-ys[i1]);
+            if (g_pinchDist > 0) {
+                if (g_app.screen == SCR_RAILYARD) g_app.ryDist = std::clamp(g_app.ryDist + (g_pinchDist - d)*0.04f, 9.0f, 44.0f);
+                else g_app.dist = std::clamp(g_app.dist + (g_pinchDist - d)*0.04f, 6.0f, 52.0f);
+            }
+            g_pinchDist = d;
+        } else if (i0 >= 0 && g_camPid1 == -1) {
+            float dx = xs[i0] - g_camX0, dy = ys[i0] - g_camY0; g_camX0 = xs[i0]; g_camY0 = ys[i0];
+            if (g_app.screen == SCR_RAILYARD) { g_app.ryYaw -= dx*0.006f; g_app.ryPitch = std::clamp(g_app.ryPitch + dy*0.004f, 0.04f, 1.15f); }
+            else if (g_app.camMode == 1) { g_app.cabYaw = std::clamp(g_app.cabYaw - dx*0.0035f, -0.7f, 0.7f); g_app.cabPitch = std::clamp(g_app.cabPitch - dy*0.003f, -0.35f, 0.35f); }
+            else { g_app.yaw -= dx*0.006f; g_app.pitch = std::clamp(g_app.pitch + dy*0.005f, 0.06f, 1.35f); }
+        }
+        return;
+    }
+    if (action == 1 || action == 3 || action == 6) {
+        if (action == 1 && g_app.screen == SCR_MENU && g_app.pressBtn >= 10 && aIdx >= 0 && aIdx < count) {
+            int bi = g_app.pressBtn - 10;
+            if (inRect(menuBtnRect(m, bi), xs[aIdx], ys[aIdx]))
+                g_app.screen = (bi == 0) ? SCR_ROUTES : (bi == 1 ? SCR_RAILYARD : SCR_OPTIONS);
+        }
+        if (action == 6 && aIdx >= 0 && aIdx < count) {
+            int pid = ids[aIdx]; for (int lv = 0; lv < 5; ++lv) if (g_leverPid[lv] == pid) g_leverPid[lv] = -1;
+            if (g_camPid1 == pid) { g_camPid1 = -1; g_pinchDist = -1; for (int i=0;i<count;++i) if (ids[i]==g_camPid0){g_camX0=xs[i];g_camY0=ys[i];} }
+            else if (g_camPid0 == pid) { g_camPid0 = g_camPid1; g_camPid1 = -1; g_pinchDist = -1; for (int i=0;i<count;++i) if (ids[i]==g_camPid0){g_camX0=xs[i];g_camY0=ys[i];} }
+        } else {
+            for (int lv = 0; lv < 5; ++lv) g_leverPid[lv] = -1;
+            g_camPid0 = -1; g_camPid1 = -1; g_pinchDist = -1; g_app.pressBtn = -1;
+        }
+    }
+}

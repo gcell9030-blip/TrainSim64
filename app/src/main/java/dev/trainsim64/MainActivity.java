@@ -1,6 +1,12 @@
 package dev.trainsim64;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
@@ -23,19 +29,65 @@ public class MainActivity extends Activity {
 
     static { System.loadLibrary("trainsim"); }
 
+    private static final int FONT_W = 1024, FONT_H = 768;
+    private static final String PREF = "trainsim64_cfg";
+    private static final String[] KEYS = {"aa","sh","rs","fg","dt","fps","mph","snd"};
+
     private GLSurfaceView glView;
+    private byte[] fontPixels;
+    private float[] fontAdv;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile boolean hornBusy = false;
 
     private final Runnable tickTask = new Runnable() {
-        @Override
-        public void run() {
+        @Override public void run() {
             Calendar cal = Calendar.getInstance();
             nativeSetClock(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
             if (nativeConsumeHorn()) playHorn();
-            handler.postDelayed(this, 80);
+            if (nativeConsumeSettingsDirty()) saveSettings(nativeGetSettings());
+            handler.postDelayed(this, 100);
         }
     };
+
+    private void buildFontAtlas() {
+        Bitmap bmp = Bitmap.createBitmap(FONT_W, FONT_H, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        p.setTextSize(42f);
+        fontAdv = new float[192];
+        for (int w = 0; w < 2; w++) {
+            p.setTypeface(Typeface.create("sans-serif", w == 1 ? Typeface.BOLD : Typeface.NORMAL));
+            int base = w * 96;
+            for (int c = 32; c <= 126; c++) {
+                int idx = base + (c - 32);
+                int col = idx % 16, row = idx / 16;
+                String s = String.valueOf((char) c);
+                canvas.drawText(s, col * 64f + 6f, row * 64f + 46f, p);
+                fontAdv[idx] = p.measureText(s);
+            }
+        }
+        int[] argb = new int[FONT_W * FONT_H];
+        bmp.getPixels(argb, 0, FONT_W, 0, 0, FONT_W, FONT_H);
+        fontPixels = new byte[argb.length];
+        for (int i = 0; i < argb.length; i++) fontPixels[i] = (byte) ((argb[i] >>> 24) & 0xFF);
+        bmp.recycle();
+    }
+
+    private int[] loadSettings() {
+        SharedPreferences sp = getSharedPreferences(PREF, MODE_PRIVATE);
+        int[] def = {1, 3, 1, 1, 1, 1, 0, 1};
+        int[] out = new int[8];
+        for (int i = 0; i < 8; i++) out[i] = sp.getInt(KEYS[i], def[i]);
+        return out;
+    }
+
+    private void saveSettings(int[] s) {
+        if (s == null || s.length < 8) return;
+        SharedPreferences.Editor ed = getSharedPreferences(PREF, MODE_PRIVATE).edit();
+        for (int i = 0; i < 8; i++) ed.putInt(KEYS[i], s[i]);
+        ed.apply();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,36 +100,34 @@ public class MainActivity extends Activity {
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        buildFontAtlas();
+        final int[] saved = loadSettings();
 
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);
         glView.setEGLConfigChooser(8, 8, 8, 8, 24, 0);
         glView.setRenderer(new GLSurfaceView.Renderer() {
-            @Override public void onSurfaceCreated(GL10 gl, EGLConfig c) { nativeInit(); }
+            @Override public void onSurfaceCreated(GL10 gl, EGLConfig c) {
+                nativeInit();
+                nativeApplySettings(saved);
+                nativeUploadFont(fontPixels, FONT_W, FONT_H, fontAdv);
+            }
             @Override public void onSurfaceChanged(GL10 gl, int w, int h) { nativeResize(w, h); }
             @Override public void onDrawFrame(GL10 gl) { nativeRender(); }
         });
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         glView.setOnTouchListener((v, e) -> {
-            final int action = e.getActionMasked();
-            final int actionIdx = e.getActionIndex();
-            final int count = e.getPointerCount();
-            final int[] ids = new int[count];
-            final float[] xs = new float[count];
-            final float[] ys = new float[count];
-            for (int i = 0; i < count; i++) {
-                ids[i] = e.getPointerId(i);
-                xs[i] = e.getX(i);
-                ys[i] = e.getY(i);
-            }
-            glView.queueEvent(() -> nativeTouch(action, actionIdx, count, ids, xs, ys));
+            final int action = e.getActionMasked(), aIdx = e.getActionIndex(), count = e.getPointerCount();
+            final int[] ids = new int[count]; final float[] xs = new float[count], ys = new float[count];
+            for (int i = 0; i < count; i++) { ids[i] = e.getPointerId(i); xs[i] = e.getX(i); ys[i] = e.getY(i); }
+            glView.queueEvent(() -> nativeTouch(action, aIdx, count, ids, xs, ys));
             return true;
         });
-
         setContentView(glView);
         hideSystemUI();
     }
 
+    @Override public void onBackPressed() { if (!nativeBackPressed()) super.onBackPressed(); }
     @Override protected void onResume() { super.onResume(); glView.onResume(); hideSystemUI(); handler.post(tickTask); }
     @Override protected void onPause() { handler.removeCallbacks(tickTask); glView.onPause(); super.onPause(); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideSystemUI(); }
@@ -99,29 +149,20 @@ public class MainActivity extends Activity {
     }
 
     private void playHorn() {
-        if (hornBusy) return;
-        hornBusy = true;
+        if (hornBusy) return; hornBusy = true;
         new Thread(() -> {
             try {
-                int sr = 22050, n = (int) (sr * 0.55f);
-                short[] pcm = new short[n];
+                int sr = 22050, n = (int) (sr * 0.55f); short[] pcm = new short[n];
                 for (int i = 0; i < n; i++) {
-                    double t = i / (double) sr;
-                    double env = Math.min(1.0, i / 900.0) * Math.min(1.0, (n - i) / 2200.0);
-                    double s = 0.52 * Math.sin(2 * Math.PI * 277.18 * t) + 0.48 * Math.sin(2 * Math.PI * 349.23 * t);
-                    pcm[i] = (short) (s * env * 14000.0);
+                    double t = i / (double) sr, env = Math.min(1.0, i / 900.0) * Math.min(1.0, (n - i) / 2200.0);
+                    pcm[i] = (short) ((0.52 * Math.sin(2 * Math.PI * 277.18 * t) + 0.48 * Math.sin(2 * Math.PI * 349.23 * t)) * env * 14000.0);
                 }
                 AudioTrack at = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                    .setAudioFormat(new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                     .setBufferSizeInBytes(Math.max(n * 2, AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)))
                     .setTransferMode(AudioTrack.MODE_STATIC).build();
-                at.write(pcm, 0, n); at.play();
-                Thread.sleep(600);
-                at.stop(); at.release();
+                at.write(pcm, 0, n); at.play(); Thread.sleep(600); at.stop(); at.release();
             } catch (Throwable ignored) {}
             hornBusy = false;
         }).start();
@@ -132,5 +173,10 @@ public class MainActivity extends Activity {
     private static native void nativeRender();
     private static native void nativeSetClock(int h, int m);
     private static native boolean nativeConsumeHorn();
-    private static native void nativeTouch(int action, int actionIdx, int count, int[] ids, float[] xs, float[] ys);
+    private static native boolean nativeConsumeSettingsDirty();
+    private static native int[] nativeGetSettings();
+    private static native void nativeApplySettings(int[] s);
+    private static native void nativeUploadFont(byte[] pixels, int w, int h, float[] advances);
+    private static native void nativeTouch(int action, int aIdx, int count, int[] ids, float[] xs, float[] ys);
+    private static native boolean nativeBackPressed();
 }
