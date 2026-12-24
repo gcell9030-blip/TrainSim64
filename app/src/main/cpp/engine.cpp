@@ -1,3 +1,4 @@
+#include <jni.h>
 #include "sim.h"
 #include <chrono>
 #include <thread>

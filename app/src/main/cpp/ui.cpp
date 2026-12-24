@@ -413,6 +413,8 @@ void drawDriveHud(const Metrics& m) {
     }
 }
 
+} // namespace
+
 void uiInit() {
     g_uiProg = linkProgram(kUiVS, kUiFS);
     uUiScreen = glGetUniformLocation(g_uiProg, "uScreen"); uUiFont = glGetUniformLocation(g_uiProg, "uFontTex");
