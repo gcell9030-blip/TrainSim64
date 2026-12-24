@@ -5,11 +5,11 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-​#define LOG_TAG "TrainSim64"
+#define LOG_TAG "TrainSim64"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, VA_ARGS)
-​struct Vec3 { float x, y, z; };
+struct Vec3 { float x, y, z; };
 struct Mat4 { float m[16]; };
-​inline Vec3 vSub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline Vec3 vSub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline Vec3 vCross(Vec3 a, Vec3 b) {
 return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
@@ -64,7 +64,7 @@ r.m[2] = -f.x; r.m[6] = -f.y; r.m[10] = -f.z;
 r.m[12] = -vDot(s, eye); r.m[13] = -vDot(u, eye); r.m[14] = vDot(f, eye);
 return r;
 }
-​enum ScreenMode {
+enum ScreenMode {
 SCR_MENU = 0,
 SCR_ROUTES = 1,
 SCR_RAILYARD = 2,
@@ -72,7 +72,7 @@ SCR_OPTIONS = 3,
 SCR_DRIVE = 4,
 SCR_LOADING = 5
 };
-​struct Settings {
+struct Settings {
 int aaMode = 1;      // 0=OFF, 1=FXAA, 2=MSAA 4X
 int shadowQ = 3;     // 0=OFF, 1=512, 2=1024, 3=2048
 int renderScale = 1; // 0=75%, 1=100%
@@ -82,14 +82,14 @@ int fpsCap = 1;      // 0=30, 1=60
 int unitMph = 0;     // 0=KM/H, 1=MPH
 int soundOn = 1;     // 0=OFF, 1=ON
 };
-​struct TrainDef {
+struct TrainDef {
 const char* name;
 const char* sub;
 const char* spec;
 int kind;
 float maxKmh;
 };
-​struct RouteDef {
+struct RouteDef {
 const char* name;
 const char* sub;
 const char* info;
@@ -98,11 +98,11 @@ float fogScale;
 float sunX, sunY, sunZ;
 float skyHorR, skyHorG, skyHorB;
 };
-​constexpr int kTrainCount = 3;
+constexpr int kTrainCount = 3;
 constexpr int kRouteCount = 3;
 extern const TrainDef kTrains[kTrainCount];
 extern const RouteDef kRoutes[kRouteCount];
-​struct AppState {
+struct AppState {
 int width = 1, height = 1;
 ScreenMode screen = SCR_MENU;
 ScreenMode prevScreen = SCR_MENU;
@@ -124,8 +124,8 @@ float mrPsi = 136.0f, eqPsi = 90.0f, tpPsi = 90.0f, bcPsi = 0.0f, loadVal = 0.0f
 bool compOn = false;
 int pressBtn = -1;
 };
-​extern AppState g_app;
-​GLuint compileShader(GLenum type, const char* src);
+extern AppState g_app;
+GLuint compileShader(GLenum type, const char* src);
 GLuint linkProgram(const char* vsSrc, const char* fsSrc);
 void sceneInit();
 void sceneRenderFrame(float dt);
