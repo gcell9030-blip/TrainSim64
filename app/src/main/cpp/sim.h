@@ -110,6 +110,7 @@ ScreenMode prevScreen = SCR_MENU;
 Settings cfg;
 std::atomic<bool> cfgDirty{false};
 int selectedTrain = 0, selectedRoute = 0, camMode = 0;
+    int selectedMod = -1, modPage = 0;
 int loadStep = 0;
 float loadProg = 0.0f, loadFade = 0.0f;
 float yaw = 2.42f, pitch = 0.24f, dist = 18.0f, menuAngle = 2.25f;

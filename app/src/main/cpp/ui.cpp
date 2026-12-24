@@ -214,52 +214,60 @@ void drawRoutes(const Metrics& m) {
 }
 
 void drawRailyard(const Metrics& m) {
-    float u = m.u;
-    // Left dark list sidebar contrasting cleanly against pure white studio backdrop
-    uiRRect(14*u, 14*u, 206*u, m.h - 28*u, 12*u, 0.08f, 0.10f, 0.14f, 0.90f);
-    uiRRect(14*u, 14*u, 206*u, m.h - 28*u, 12*u, 0.0f, 0.0f, 0.0f, 0.14f, 1.0f*u);
-    uiText("RAILYARD", 26*u, 36*u, 17*u, 0, true, 0.97f, 0.98f, 1.0f, 1.0f);
-    uiText("Geser latar putih untuk putar 360", 26*u, 54*u, 8.2f*u, 0, false, 0.68f, 0.76f, 0.86f, 0.85f, false);
-    uiRRect(24*u, 64*u, 186*u, 1.5f*u, 0.8f*u, 0.95f, 0.65f, 0.18f, 0.90f);
-
+    static bool tsInit = false; if (!tsInit) { trainzScanAll(); tsInit = true; }
+    float u = m.u; const auto& mods = trainzGetMods();
+    int pages = std::max(1, ((int)mods.size() + 2) / 3);
+    g_app.modPage = std::clamp(g_app.modPage, 0, pages - 1);
+    auto clip = [](const std::string& s, size_t n){ return s.size() > n ? s.substr(0, n - 2) + ".." : s; };
+    uiRRect(14*u, 14*u, 206*u, m.h - 28*u, 12*u, 0.08f, 0.10f, 0.14f, 0.92f);
+    uiText("RAILYARD", 24*u, 30*u, 15.5f*u, 0, true, 0.97f, 0.98f, 1, 1);
+    uiText("Geser latar putih untuk putar 360", 24*u, 44*u, 7.6f*u, 0, false, 0.68f, 0.76f, 0.86f, 0.85f, false);
+    uiRRect(22*u, 52*u, 190*u, 1.5f*u, 0.8f*u, 0.95f, 0.65f, 0.18f, 0.90f);
     for (int i = 0; i < kTrainCount; ++i) {
-        Rect r = {22*u, (78.0f + i * 62.0f)*u, 190*u, 54*u};
-        bool sel = (i == g_app.selectedTrain);
-        uiRRect(r.x, r.y, r.w, r.h, 8*u, sel ? 0.16f : 0.12f, sel ? 0.44f : 0.15f, sel ? 0.76f : 0.20f, sel ? 0.96f : 0.85f);
-        uiRRect(r.x, r.y, r.w, r.h, 8*u, sel ? 0.42f : 0.75f, sel ? 0.80f : 0.82f, sel ? 1.0f : 0.90f, sel ? 0.95f : 0.18f, 1.1f*u);
-        uiText(kTrains[i].name, r.x + 12*u, r.y + 19*u, 11.5f*u, 0, true, 1, 1, 1, 1);
-        uiText(kTrains[i].sub, r.x + 12*u, r.y + 36*u, 8.6f*u, 0, false, 0.78f, 0.85f, 0.94f, 0.88f, false);
+        Rect r = {22*u, (58.0f + i * 38.0f)*u, 190*u, 33*u};
+        bool sel = (g_app.selectedMod < 0 && i == g_app.selectedTrain);
+        uiRRect(r.x, r.y, r.w, r.h, 7*u, sel?0.16f:0.12f, sel?0.44f:0.15f, sel?0.76f:0.20f, sel?0.96f:0.86f);
+        uiRRect(r.x, r.y, r.w, r.h, 7*u, sel?0.42f:0.75f, sel?0.80f:0.82f, sel?1.0f:0.90f, sel?0.95f:0.16f, 1.0f*u);
+        uiText(kTrains[i].name, r.x + 10*u, r.y + 12*u, 9.8f*u, 0, true, 1, 1, 1, 1);
+        uiText(kTrains[i].sub, r.x + 10*u, r.y + 24*u, 7.4f*u, 0, false, 0.78f, 0.85f, 0.94f, 0.88f, false);
     }
-
-    // Bottom info & controls floating subtly on white studio
+    char hdr[48]; std::snprintf(hdr, sizeof(hdr), "MOD TRAINZ (%zu)", mods.size());
+    uiText(hdr, 24*u, 179*u, 8.6f*u, 0, true, 0.98f, 0.74f, 0.28f, 0.96f, false);
+    if (pages > 1) {
+        uiRRect(162*u, 170*u, 22*u, 17*u, 4*u, 0.16f, 0.20f, 0.28f, 0.95f);
+        uiRRect(188*u, 170*u, 22*u, 17*u, 4*u, 0.16f, 0.20f, 0.28f, 0.95f);
+        uiText("<", 173*u, 178.5f*u, 9*u, 1, true, 1, 1, 1, 1, false);
+        uiText(">", 199*u, 178.5f*u, 9*u, 1, true, 1, 1, 1, 1, false);
+    }
+    if (mods.empty()) {
+        uiRRect(22*u, 190*u, 190*u, 40*u, 7*u, 0.11f, 0.14f, 0.19f, 0.85f);
+        uiText("Belum ada kind traincar", 32*u, 205*u, 8.4f*u, 0, false, 0.75f, 0.82f, 0.90f, 0.9f, false);
+        uiText("/TrainSim64/trains/<mod>", 32*u, 219*u, 7.6f*u, 0, false, 0.56f, 0.68f, 0.82f, 0.85f, false);
+    } else for (int j = 0; j < 3; ++j) {
+        int mi = g_app.modPage * 3 + j; if (mi >= (int)mods.size()) break;
+        Rect r = {22*u, (190.0f + j * 33.0f)*u, 190*u, 30*u};
+        bool sel = (g_app.selectedMod == mi);
+        uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?0.16f:0.12f, sel?0.44f:0.15f, sel?0.76f:0.20f, sel?0.96f:0.86f);
+        uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?0.42f:0.95f, sel?0.80f:0.66f, sel?1.0f:0.24f, sel?0.95f:0.28f, 1.0f*u);
+        uiText(clip(mods[mi].name, 25).c_str(), r.x + 10*u, r.y + 11*u, 9.0f*u, 0, true, 1, 1, 1, 1);
+        uiText("Trainz JIRF (.im)", r.x + 10*u, r.y + 22*u, 7.0f*u, 0, false, 0.78f, 0.88f, 0.96f, 0.86f, false);
+    }
+    uiRRect(22*u, m.h - 44*u, 190*u, 24*u, 6*u, 0.13f, 0.24f, 0.36f, 0.95f);
+    uiRRect(22*u, m.h - 44*u, 190*u, 24*u, 6*u, 0.32f, 0.72f, 1.0f, 0.55f, 1.0f*u);
+    uiText("SCAN ULANG MOD", 117*u, m.h - 32*u, 8.6f*u, 1, true, 0.90f, 0.96f, 1, 1, false);
     float bx = 232*u, bw = m.w - bx - 14*u;
-    uiRRect(bx, m.h - 54*u, bw, 40*u, 9*u, 0.08f, 0.10f, 0.14f, 0.88f);
-    uiText(kTrains[g_app.selectedTrain].name, bx + 14*u, m.h - 40*u, 12*u, 0, true, 1, 1, 1, 1);
-    uiText(kTrains[g_app.selectedTrain].spec, bx + 14*u, m.h - 24*u, 9.0f*u, 0, false, 0.76f, 0.84f, 0.94f, 0.90f, false);
-
-    Rect lp = {m.w - 224*u, m.h - 48*u, 94*u, 28*u};
-    uiRRect(lp.x, lp.y, lp.w, lp.h, 6*u, g_app.headlightOn ? 0.78f : 0.22f, g_app.headlightOn ? 0.58f : 0.26f, g_app.headlightOn ? 0.12f : 0.32f, 0.96f);
-    uiText(g_app.headlightOn ? "LAMPU: ON" : "LAMPU: OFF", lp.x + lp.w*0.5f, lp.y + lp.h*0.5f, 9.2f*u, 1, true, 1, 1, 1, 1, false);
-
-    Rect bk = {m.w - 120*u, m.h - 48*u, 96*u, 28*u};
-    uiRRect(bk.x, bk.y, bk.w, bk.h, 6*u, 0.18f, 0.22f, 0.28f, 0.95f);
-    uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 10*u, 1, true, 1, 1, 1, 1, false);
-
-    { // ts64_mod_bar
-        static bool tsInitScan = false;
-        if (!tsInitScan) { trainzScanAll(); tsInitScan = true; }
-        float uu = m.u;
-        const auto& mods = trainzGetMods();
-        Rect mb = {24*uu, m.h - 48*uu, 300*uu, 34*uu};
-        uiRRect(mb.x, mb.y, mb.w, mb.h, 7*uu, 0.11f, 0.16f, 0.24f, 0.92f);
-        uiRRect(mb.x, mb.y, mb.w, mb.h, 7*uu, 0.30f, 0.72f, 1.0f, 0.45f, 1.0f*uu);
-        char mBuf[160];
-        if (mods.empty())
-            std::snprintf(mBuf, sizeof(mBuf), "Mod Trainz: 0  |  Tap Scan (/TrainSim64/trains)");
-        else
-            std::snprintf(mBuf, sizeof(mBuf), "Mod: %zu  |  %s (%s)", mods.size(), mods[0].name.c_str(), mods[0].imStatus.c_str());
-        uiText(mBuf, mb.x + 12*uu, mb.y + mb.h*0.5f, 8.6f*uu, 0, true, 0.88f, 0.95f, 1.0f, 0.96f, false);
+    uiRRect(bx, m.h - 54*u, bw, 40*u, 9*u, 0.08f, 0.10f, 0.14f, 0.90f);
+    if (g_app.selectedMod >= 0 && g_app.selectedMod < (int)mods.size()) {
+        uiText(clip(mods[g_app.selectedMod].name, 38).c_str(), bx + 14*u, m.h - 40*u, 11.4f*u, 0, true, 1, 1, 1, 1);
+        uiText(trainzGetActiveStatus(), bx + 14*u, m.h - 24*u, 8.6f*u, 0, false, 0.72f, 0.88f, 1, 0.92f, false);
+    } else {
+        uiText(kTrains[g_app.selectedTrain].name, bx + 14*u, m.h - 40*u, 12*u, 0, true, 1, 1, 1, 1);
+        uiText(kTrains[g_app.selectedTrain].spec, bx + 14*u, m.h - 24*u, 9.0f*u, 0, false, 0.76f, 0.84f, 0.94f, 0.90f, false);
     }
+    uiRRect(m.w - 224*u, m.h - 48*u, 94*u, 28*u, 6*u, g_app.headlightOn?0.78f:0.22f, g_app.headlightOn?0.58f:0.26f, g_app.headlightOn?0.12f:0.32f, 0.96f);
+    uiText(g_app.headlightOn ? "LAMPU: ON" : "LAMPU: OFF", m.w - 177*u, m.h - 34*u, 9.2f*u, 1, true, 1, 1, 1, 1, false);
+    uiRRect(m.w - 120*u, m.h - 48*u, 96*u, 28*u, 6*u, 0.18f, 0.22f, 0.28f, 0.95f);
+    uiText("KEMBALI", m.w - 72*u, m.h - 34*u, 10*u, 1, true, 1, 1, 1, 1, false);
 }
 
 void drawOptions(const Metrics& m) {
@@ -555,11 +563,25 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
             return;
         }
         if (g_app.screen == SCR_RAILYARD) {
-            if (inRect({24*u, m.h - 48*u, 300*u, 34*u}, x, y)) { trainzScanAll(); return; }
-            for (int i = 0; i < kTrainCount; ++i) if (inRect({22*u, (78.0f + i * 62.0f)*u, 190*u, 54*u}, x, y)) { g_app.selectedTrain = i; return; }
+            if (inRect({22*u, m.h - 44*u, 190*u, 24*u}, x, y)) {
+                trainzScanAll(); g_app.modPage = 0;
+                if (g_app.selectedMod >= (int)trainzGetMods().size()) g_app.selectedMod = -1;
+                return;
+            }
+            const auto& mods = trainzGetMods(); int pages = std::max(1, ((int)mods.size() + 2) / 3);
+            if (pages > 1) {
+                if (inRect({162*u, 170*u, 22*u, 17*u}, x, y)) { g_app.modPage = (g_app.modPage + pages - 1) % pages; return; }
+                if (inRect({188*u, 170*u, 22*u, 17*u}, x, y)) { g_app.modPage = (g_app.modPage + 1) % pages; return; }
+            }
+            for (int i = 0; i < kTrainCount; ++i)
+                if (inRect({22*u, (58.0f + i * 38.0f)*u, 190*u, 33*u}, x, y)) { g_app.selectedTrain = i; g_app.selectedMod = -1; return; }
+            for (int j = 0; j < 3; ++j) {
+                int mi = g_app.modPage * 3 + j; if (mi >= (int)mods.size()) break;
+                if (inRect({22*u, (190.0f + j * 33.0f)*u, 190*u, 30*u}, x, y)) { g_app.selectedMod = mi; trainzRequestLoad(mi); return; }
+            }
             if (inRect({m.w - 224*u, m.h - 48*u, 94*u, 28*u}, x, y)) { g_app.headlightOn = !g_app.headlightOn; return; }
             if (inRect({m.w - 120*u, m.h - 48*u, 96*u, 28*u}, x, y)) { g_app.screen = SCR_MENU; return; }
-            if (x < 224*u) return;
+            return;
         } else {
             if (inRect({12*u, 8*u, 64*u, 24*u}, x, y)) { g_app.screen = SCR_MENU; return; }
             if (inRect({82*u, 8*u, 52*u, 24*u}, x, y)) { g_app.prevScreen = SCR_DRIVE; g_app.screen = SCR_OPTIONS; return; }

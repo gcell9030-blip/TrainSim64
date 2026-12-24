@@ -219,4 +219,32 @@ public class MainActivity extends Activity {
             new java.io.File(base, "routes").mkdirs();
         } catch (Throwable ignored) {}
     }
+
+    public static byte[] decodeTexRgba(String path, int maxDim) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true; android.graphics.BitmapFactory.decodeFile(path, o);
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int s = 1, mx = Math.max(o.outWidth, o.outHeight);
+            while (mx / s > maxDim) s *= 2;
+            o.inJustDecodeBounds = false; o.inSampleSize = s; o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            Bitmap b = android.graphics.BitmapFactory.decodeFile(path, o);
+            if (b == null) return null;
+            int w = b.getWidth(), h = b.getHeight();
+            if (Math.max(w, h) > maxDim) {
+                float sc = (float) maxDim / Math.max(w, h);
+                int nw = Math.max(1, Math.round(w * sc)), nh = Math.max(1, Math.round(h * sc));
+                Bitmap sb = Bitmap.createScaledBitmap(b, nw, nh, true);
+                if (sb != b) b.recycle();
+                b = sb; w = nw; h = nh;
+            }
+            int[] px = new int[w * h]; b.getPixels(px, 0, w, 0, 0, w, h); b.recycle();
+            byte[] out = new byte[8 + w * h * 4];
+            for (int k = 0; k < 4; ++k) { out[k] = (byte)((w >> (8*k)) & 255); out[k+4] = (byte)((h >> (8*k)) & 255); }
+            for (int i = 0, p = 8; i < px.length; ++i, p += 4) {
+                int c = px[i]; out[p]=(byte)((c>>16)&255); out[p+1]=(byte)((c>>8)&255); out[p+2]=(byte)(c&255); out[p+3]=(byte)((c>>24)&255);
+            }
+            return out;
+        } catch (Throwable t) { return null; }
+    }
 }

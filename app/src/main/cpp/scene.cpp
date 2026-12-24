@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "trainz_mod.h"
 #include <vector>
 
 namespace {
@@ -365,7 +366,7 @@ int poles = hi ? 6 : 4;
         dBox(mp, 2.35f, 4.5f, sz, 0.42f, 0.85f, 0.26f, 0.12f, 0.13f, 0.15f, 0.25f);
         if (mp) drawMesh(true, g_sphere, matBox(2.35f, 4.68f, sz + 0.14f, 0.22f, 0.22f, 0.10f), 0.15f, 0.98f, 0.38f, 0.9f, 0, 3.2f);
     }
-    drawTrain(mp, tz, 0.0f, g_app.selectedTrain);
+    if (g_app.selectedMod < 0) drawTrain(mp, tz, 0.0f, g_app.selectedTrain);
 }
 
 void ensureShadow(int sq) {
@@ -507,7 +508,7 @@ void sceneRenderFrame(float dt) {
         glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFbo); glViewport(0, 0, g_curShadowSize, g_curShadowSize);
         glClear(GL_DEPTH_BUFFER_BIT); glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
         glUseProgram(g_shadowProg); glUniformMatrix4fv(uShLS, 1, GL_FALSE, lightSpace.m);
-        if (studio) drawTrain(false, 0.0f, -0.38f, g_app.selectedTrain); else drawWorld(false, tz);
+        if (studio) { if (g_app.selectedMod >= 0) trainzDrawShadow(uShLS, glGetUniformLocation(g_shadowProg, "uModel"), lightSpace.m, -0.38f, 0.0f); else drawTrain(false, 0.0f, -0.38f, g_app.selectedTrain); } else { drawWorld(false, tz); if (g_app.selectedMod >= 0) trainzDrawShadow(uShLS, glGetUniformLocation(g_shadowProg, "uModel"), lightSpace.m, 0.0f, tz); }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
 
@@ -565,8 +566,8 @@ void sceneRenderFrame(float dt) {
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
     if (studio) {
         dBox(true, 0, -0.02f, 0, 80.0f, 0.04f, 80.0f, 1, 1, 1, 0.0f, 3);
-        drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain);
-    } else drawWorld(true, tz);
+        { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
+    } else { drawWorld(true, tz); if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz); }
 
     if (g_msaaActive) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, g_msaaFbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_sceneFbo);

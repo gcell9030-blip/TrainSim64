@@ -1,5 +1,6 @@
 #include <jni.h>
 #include "sim.h"
+#include "trainz_mod.h"
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -38,7 +39,8 @@ GLuint linkProgram(const char* vsSrc, const char* fsSrc) {
 
 extern "C" {
 
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeInit(JNIEnv*, jclass) {
+JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeInit(JNIEnv* env, jclass cls) {
+    trainzSetJni(env, cls);
     sceneInit(); uiInit(); g_lastFrame = std::chrono::steady_clock::now();
 }
 JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeResize(JNIEnv*, jclass, jint w, jint h) {
@@ -85,7 +87,8 @@ JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeTouch(
 JNIEXPORT jboolean JNICALL Java_dev_trainsim64_MainActivity_nativeBackPressed(JNIEnv*, jclass) {
     return uiHandleBack() ? JNI_TRUE : JNI_FALSE;
 }
-JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeRender(JNIEnv*, jclass) {
+JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeRender(JNIEnv* env, jclass) {
+    trainzSetEnv(env);
     auto now = std::chrono::steady_clock::now();
     float dt = std::min(0.05f, std::chrono::duration<float>(now - g_lastFrame).count());
     g_lastFrame = now;
