@@ -210,6 +210,44 @@ void parseAtch(const uint8_t* p, size_t sz, std::unordered_map<std::string, AttP
         out[sl == std::string::npos ? ln : ln.substr(sl + 1)] = a; out[ln] = a;
     }
 }
+void parseSkelNode(const uint8_t* p, size_t sz, size_t& off, const Mat4& parentXf, std::unordered_map<std::string, Mat4>& out) {
+    if (off + 8 > sz) return;
+    while (off + 8 <= sz) {
+        const uint8_t* tag = p + off; uint32_t bsz = rdU32(p + off + 4);
+        if (off + 8 + (size_t)bsz > sz) break;
+        const uint8_t* bp = p + off + 8; off += 8 + bsz;
+        if (std::memcmp(tag, "BONE", 4) != 0 || bsz < 60) continue;
+        size_t bo = 0; uint32_t ver = rdU32(bp + bo); bo += 4;
+        if (ver != 100 || bo + 4 > bsz) continue;
+        uint32_t nlen = rdU32(bp + bo); bo += 4; size_t adv = (nlen + 3u) & ~3u;
+        if (nlen > 256 || bo + adv + 52 > bsz) continue;
+        std::string nm((const char*)(bp + bo), nlen); while (!nm.empty() && nm.back() == '\0') nm.pop_back();
+        bo += adv;
+        // Matrix 3x3 + pos (48 bytes) di akhir header BONE sebelum child count
+        Mat4 loc = m4Id();
+        float r0=rdF32(bp+bo+0), r1=rdF32(bp+bo+4), r2=rdF32(bp+bo+8);
+        if (r0*r0 + r1*r1 + r2*r2 > 1e-4f) {
+            loc.m[0]=r0; loc.m[1]=r1; loc.m[2]=r2;
+            loc.m[4]=rdF32(bp+bo+12); loc.m[5]=rdF32(bp+bo+16); loc.m[6]=rdF32(bp+bo+20);
+            loc.m[8]=rdF32(bp+bo+24); loc.m[9]=rdF32(bp+bo+28); loc.m[10]=rdF32(bp+bo+32);
+        }
+        loc.m[12]=rdF32(bp+bo+36); loc.m[13]=rdF32(bp+bo+40); loc.m[14]=rdF32(bp+bo+44);
+        bo += 48;
+        Mat4 world = m4Mul(parentXf, loc);
+        out[lowStr(nm)] = world;
+        if (bo + 4 <= bsz) {
+            uint32_t nChild = rdU32(bp + bo); bo += 4;
+            for (uint32_t ci = 0; ci < nChild && bo + 8 <= bsz; ++ci) {
+                parseSkelNode(bp, bsz, bo, world, out);
+            }
+        }
+    }
+}
+void parseSkel(const uint8_t* p, size_t sz, std::unordered_map<std::string, Mat4>& out) {
+    if (sz < 12) return;
+    size_t off = 4; // skip uint32 version (100)
+    parseSkelNode(p, sz, off, m4Id(), out);
+}
 void loadImFile(const std::string& path,
     const std::unordered_map<std::string, std::string>& byB, const std::unordered_map<std::string, std::string>& byR,
     std::unordered_map<std::string, TexInfo>& texCache, const Mat4& worldTz, bool isBogey,
@@ -217,12 +255,14 @@ void loadImFile(const std::string& path,
     std::vector<uint8_t> b;
     if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) return;
     std::string imDir = dirName(path); float minZ = 0, maxZ = 1; bool hasInfo = false;
+    std::unordered_map<std::string, Mat4> boneMap;
     size_t startPart = g_cur.parts.size(); int fileTris = 0;
     for (size_t pos = 12; pos + 8 <= b.size();) {
         const uint8_t* tag = b.data() + pos; uint32_t sz = rdU32(b.data() + pos + 4);
         if (pos + 8 + (size_t)sz > b.size()) break;
         const uint8_t* pay = b.data() + pos + 8; pos += 8 + sz;
         if (!std::memcmp(tag, "INFO", 4) && sz >= 68) { minZ = rdF32(pay+52); maxZ = rdF32(pay+64); hasInfo = true; }
+        else if (!std::memcmp(tag, "SKEL", 4)) parseSkel(pay, sz, boneMap);
         else if (!std::memcmp(tag, "ATCH", 4)) { if (attOut) parseAtch(pay, sz, *attOut); if (attGlob) parseAtch(pay, sz, *attGlob); }
         else if (!std::memcmp(tag, "CHNK", 4) && sz > 16) {
             std::string diffTex; float opacity = 1.0f, bc[3] = {0.8f, 0.8f, 0.82f};
@@ -269,7 +309,18 @@ void loadImFile(const std::string& path,
                 verts[vi*8+6]=rdF32(vp+12); verts[vi*8+7]=rdF32(vp+16);
             }
             std::vector<uint16_t> idx(nI); std::memcpy(idx.data(), gp + iO, (size_t)nI*2);
-            MeshPart pt; pt.indexCount=(GLsizei)nI; pt.opacity=opacity; pt.glXf=tzToGl(worldTz);
+            std::string boneName;
+            if (bL > 0 && bL <= 256 && 40 + bL <= gSz) {
+                boneName.assign((const char*)(gp + 40), bL);
+                while (!boneName.empty() && boneName.back() == '\0') boneName.pop_back();
+                boneName = lowStr(boneName);
+            }
+            Mat4 partTz = worldTz;
+            if (!boneName.empty()) {
+                auto ib = boneMap.find(boneName);
+                if (ib != boneMap.end()) partTz = m4Mul(worldTz, ib->second);
+            }
+            MeshPart pt; pt.indexCount=(GLsizei)nI; pt.opacity=opacity; pt.glXf=tzToGl(partTz);
             pt.baseCol[0]=bc[0]; pt.baseCol[1]=bc[1]; pt.baseCol[2]=bc[2];
             if (hasMat && !diffTex.empty()) {
                 TexInfo ti = loadTrainzTex(diffTex, imDir, byB, byR, texCache);
@@ -289,7 +340,7 @@ void loadImFile(const std::string& path,
         for (size_t i = startPart; i < g_cur.parts.size(); ++i) { glDeleteVertexArrays(1,&g_cur.parts[i].vao); glDeleteBuffers(1,&g_cur.parts[i].vbo); glDeleteBuffers(1,&g_cur.parts[i].ibo); }
         g_cur.parts.resize(startPart); return;
     }
-    if (isBogey && hasInfo && minZ < -0.15f && minZ > -0.75f) for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].tyExtra += -minZ;
+    if (isBogey && boneMap.empty() && hasInfo && minZ < -0.15f && minZ > -0.75f) for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].tyExtra += -minZ;
     g_cur.tris += fileTris; TZLOG("IM loaded %s tris=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, minZ, maxZ);
 }
 struct CfgMesh { std::string key, mesh, att, attParent; bool autoCreate = false; float pos[3]={0,0,0}, ori[3]={0,0,0}; };
@@ -515,7 +566,13 @@ void ensureLoaded() {
     g_status = buf; TZLOG("Loaded '%s': %s", m.name.c_str(), buf);
 }
 void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
-    std::memcpy(m, pt.glXf.m, 64);
+    // rootFlip180: putar 180° di sumbu Y agar Trainz -Y (a.limfront) menghadap -Z (arah FWD)
+    const float* g = pt.glXf.m;
+    std::memcpy(m, g, 64);
+    m[0] = -g[0]; m[2] = -g[2];
+    m[4] = -g[4]; m[6] = -g[6];
+    m[8] = -g[8]; m[10] = -g[10];
+    m[12] = -g[12]; m[14] = -g[14];
     m[13] += pt.tyExtra + 0.38f + yOff; m[14] += tz;
 }
 void scanRoot(const char* rootDir) {
