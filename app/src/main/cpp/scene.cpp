@@ -15,9 +15,9 @@ bool g_msaaActive = false;
 
 GLuint g_shadowProg = 0, g_skyProg = 0, g_mainProg = 0, g_postProg = 0;
 GLint uShLS = -1, uShModel = -1;
-GLint uSkySun = -1, uSkyFwd = -1, uSkyRight = -1, uSkyUp = -1, uSkyTan = -1, uSkyAsp = -1;
+GLint uSkySun = -1, uSkyFwd = -1, uSkyRight = -1, uSkyUp = -1, uSkyTan = -1, uSkyAsp = -1, uSkyHor = -1, uSkyZen = -1;
 GLint uVP = -1, uModel = -1, uLS = -1, uCol = -1, uSun = -1, uCam = -1;
-GLint uSmooth = -1, uPat = -1, uEm = -1, uFogD = -1, uShMode = -1, uStudio = -1, uShMap = -1;
+GLint uSmooth = -1, uPat = -1, uEm = -1, uFogD = -1, uShMode = -1, uStudio = -1, uShMap = -1, uSunCol = -1, uFogCol = -1;
 GLint uPostTex = -1, uPostInv = -1, uPostFxaa = -1;
 
 const char* kShVS = R"(#version 300 es
@@ -39,7 +39,7 @@ void main() {
 )";
 const char* kSkyFS = R"(#version 300 es
 precision highp float;
-uniform vec3 uSunDir, uCamForward, uCamRight, uCamUp;
+uniform vec3 uSunDir, uCamForward, uCamRight, uCamUp, uSkyHor, uSkyZen;
 uniform float uTanHalfFov, uAspect;
 in vec2 vNdc; out vec4 fragColor;
 vec3 toLin(vec3 c) { return pow(max(c, vec3(0.0001)), vec3(2.2)); }
@@ -47,7 +47,7 @@ vec3 aces(vec3 x) { return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 
 void main() {
     vec3 dir = normalize(uCamForward + vNdc.x * uAspect * uTanHalfFov * uCamRight + vNdc.y * uTanHalfFov * uCamUp);
     float h = clamp(dir.y, 0.0, 1.0);
-    vec3 sky = mix(toLin(vec3(0.68, 0.80, 0.94)), toLin(vec3(0.14, 0.37, 0.78)), pow(max(h, 0.0001), 0.48));
+    vec3 sky = mix(toLin(uSkyHor), toLin(uSkyZen), pow(max(h, 0.0001), 0.48));
     float sd = max(dot(dir, normalize(uSunDir)), 0.0001);
     sky += vec3(1.4, 1.2, 0.85) * pow(sd, 240.0) * 1.8 + vec3(0.85, 0.72, 0.50) * pow(sd, 10.0) * 0.14;
     fragColor = vec4(pow(max(aces(sky), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
@@ -69,7 +69,7 @@ void main() {
 )";
 const char* kMainFS = R"(#version 300 es
 precision highp float;
-uniform vec3 uBaseColor, uSunDir, uCamPos;
+uniform vec3 uBaseColor, uSunDir, uCamPos, uSunCol, uFogCol;
 uniform float uSmoothness, uEmissive, uFogDensity;
 uniform int uPattern, uShadowMode, uStudioMode;
 uniform highp sampler2D uShadowMap;
@@ -123,13 +123,13 @@ void main() {
     vec3 amb = (uStudioMode == 1)
         ? mix(vec3(0.28), vec3(0.55), hemi) * albedo
         : mix(vec3(0.09, 0.10, 0.08), vec3(0.18, 0.25, 0.36), hemi) * albedo;
-    vec3 sunCol = (uStudioMode == 1) ? vec3(1.25, 1.24, 1.22) : vec3(1.68, 1.56, 1.38);
+    vec3 sunCol = (uStudioMode == 1) ? vec3(1.25, 1.24, 1.22) : uSunCol;
     vec3 diff = albedo * sunCol * ndotl * (1.0 - sh * (uStudioMode == 1 ? 0.55 : 1.0));
     float spec = pow(max(dot(N, H), 0.0001), mix(10.0, 96.0, uSmoothness)) * mix(0.03, 0.55, uSmoothness);
     vec3 col = amb + diff + sunCol * spec * ndotl * (1.0 - sh) + albedo * uEmissive;
     if (uStudioMode == 0) {
         float fog = clamp(1.0 - exp(-length(uCamPos - vWorldPos) * uFogDensity), 0.0, 1.0);
-        col = mix(col, toLin(vec3(0.68, 0.80, 0.94)), fog);
+        col = mix(col, toLin(uFogCol), fog);
     }
     fragColor = vec4(pow(max(aces(col), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
 }
@@ -318,10 +318,11 @@ void drawTrain(bool mp, float tz, float yOff, int kind) {
 }
 
 void drawWorld(bool mp, float tz) {
+    const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     bool hi = (g_app.cfg.detail == 1);
     float tc = std::floor(tz / 24.0f) * 24.0f;
     if (mp) {
-        dBox(true, 0, -0.05f, tc, 560.0f, 0.1f, 560.0f, 0.30f, 0.38f, 0.22f, 0.04f, 1);
+        dBox(true, 0, -0.05f, tc, 560.0f, 0.1f, 560.0f, rt.groundCol[0], rt.groundCol[1], rt.groundCol[2], 0.04f, 1);
         dBox(true, 0,  0.08f, tc, 4.9f, 0.18f, 380.0f, 0.37f, 0.33f, 0.29f, 0.05f, 2);
     }
     int slCount = hi ? 30 : 18;
@@ -331,7 +332,8 @@ void drawWorld(bool mp, float tz) {
     dBox(mp, -0.5335f, 0.31f, tc, 0.09f, 0.14f, 380.0f, 0.58f, 0.59f, 0.62f, 0.80f);
     dBox(mp,  0.5335f, 0.31f, tc, 0.09f, 0.14f, 380.0f, 0.58f, 0.59f, 0.62f, 0.80f);
 
-    int poles = hi ? 6 : 4;
+    if (rt.hasLaa) {
+int poles = hi ? 6 : 4;
     for (int p = -poles; p <= poles; ++p) {
         float pz = tc + p * 24.0f;
         drawMesh(mp, g_cyl, matBox(-2.85f, 3.2f, pz, 0.26f, 6.4f, 0.26f), 0.44f, 0.46f, 0.49f, 0.35f);
@@ -339,9 +341,10 @@ void drawWorld(bool mp, float tz) {
         dBox(mp, 0, 6.0f, pz, 6.0f, 0.20f, 0.20f, 0.44f, 0.46f, 0.49f, 0.35f);
     }
     if (mp) dBox(true, 0, 5.4f, tc, 0.045f, 0.045f, 380.0f, 0.16f, 0.16f, 0.18f, 0.6f);
+}
 
     // Smooth non-blocky trees (round trunks + layered cone/sphere foliage)
-    int tSpan = hi ? 5 : 3;
+    int tSpan = hi ? rt.treeStep : std::max(2, rt.treeStep - 2);
     float tb = std::floor(tz / 36.0f) * 36.0f;
     for (int t = -tSpan; t <= tSpan; ++t) {
         float wz = tb + t * 36.0f; int idx = static_cast<int>(std::round(wz / 36.0f));
@@ -427,7 +430,8 @@ void ensureSceneFbos(int rw, int rh, int aaMode) {
 
 float routeSpeedLimit(float distM) {
     float c = std::fmod(std::max(0.0f, distM), 1600.0f);
-    return (c < 600.0f) ? 70.0f : ((c < 1000.0f) ? 50.0f : 80.0f);
+    const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
+    return (c < 600.0f) ? rt.lim0 : ((c < 1000.0f) ? rt.lim1 : rt.lim2);
 }
 void resetTrainState() {
     g_app.leverVal[0] = 2; g_app.leverVal[1] = 0; g_app.leverVal[2] = 0; g_app.leverVal[3] = 0; g_app.leverVal[4] = 0;
@@ -471,14 +475,14 @@ void sceneInit() {
     g_shadowProg = linkProgram(kShVS, kShFS); uShLS = glGetUniformLocation(g_shadowProg, "uLightSpace"); uShModel = glGetUniformLocation(g_shadowProg, "uModel");
     g_skyProg = linkProgram(kSkyVS, kSkyFS); uSkySun = glGetUniformLocation(g_skyProg, "uSunDir");
     uSkyFwd = glGetUniformLocation(g_skyProg, "uCamForward"); uSkyRight = glGetUniformLocation(g_skyProg, "uCamRight");
-    uSkyUp = glGetUniformLocation(g_skyProg, "uCamUp"); uSkyTan = glGetUniformLocation(g_skyProg, "uTanHalfFov"); uSkyAsp = glGetUniformLocation(g_skyProg, "uAspect");
+    uSkyUp = glGetUniformLocation(g_skyProg, "uCamUp"); uSkyTan = glGetUniformLocation(g_skyProg, "uTanHalfFov"); uSkyAsp = glGetUniformLocation(g_skyProg, "uAspect"); uSkyHor = glGetUniformLocation(g_skyProg, "uSkyHor"); uSkyZen = glGetUniformLocation(g_skyProg, "uSkyZen");
     g_mainProg = linkProgram(kMainVS, kMainFS); uVP = glGetUniformLocation(g_mainProg, "uViewProj");
     uModel = glGetUniformLocation(g_mainProg, "uModel"); uLS = glGetUniformLocation(g_mainProg, "uLightSpace");
     uCol = glGetUniformLocation(g_mainProg, "uBaseColor"); uSun = glGetUniformLocation(g_mainProg, "uSunDir");
     uCam = glGetUniformLocation(g_mainProg, "uCamPos"); uSmooth = glGetUniformLocation(g_mainProg, "uSmoothness");
     uPat = glGetUniformLocation(g_mainProg, "uPattern"); uEm = glGetUniformLocation(g_mainProg, "uEmissive");
     uFogD = glGetUniformLocation(g_mainProg, "uFogDensity"); uShMode = glGetUniformLocation(g_mainProg, "uShadowMode");
-    uStudio = glGetUniformLocation(g_mainProg, "uStudioMode"); uShMap = glGetUniformLocation(g_mainProg, "uShadowMap");
+    uStudio = glGetUniformLocation(g_mainProg, "uStudioMode"); uShMap = glGetUniformLocation(g_mainProg, "uShadowMap"); uSunCol = glGetUniformLocation(g_mainProg, "uSunCol"); uFogCol = glGetUniformLocation(g_mainProg, "uFogCol");
     g_postProg = linkProgram(kPostVS, kPostFS); uPostTex = glGetUniformLocation(g_postProg, "uSceneTex");
     uPostInv = glGetUniformLocation(g_postProg, "uInvRes"); uPostFxaa = glGetUniformLocation(g_postProg, "uFxaa");
     g_curShadowSize = -1; g_curRw = -1;
@@ -492,7 +496,9 @@ void sceneRenderFrame(float dt) {
     ensureSceneFbos(rw, rh, g_app.cfg.aaMode);
 
     float tz = studio ? 0.0f : -g_app.distMeters;
-    Vec3 sunDir = studio ? vNorm({0.55f, 0.80f, 0.45f}) : vNorm({0.58f, 0.72f, 0.38f});
+    const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
+    bool driveView = (g_app.screen == SCR_DRIVE || g_app.screen == SCR_LOADING || (g_app.screen == SCR_OPTIONS && g_app.prevScreen == SCR_DRIVE));
+    Vec3 sunDir = studio ? vNorm({0.55f, 0.80f, 0.45f}) : vNorm({rt.sunDir[0], rt.sunDir[1], rt.sunDir[2]});
     Vec3 lTarget = {0.0f, 1.0f, tz};
     Vec3 lPos = {lTarget.x + sunDir.x * 48.0f, lTarget.y + sunDir.y * 48.0f, lTarget.z + sunDir.z * 48.0f};
     Mat4 lightSpace = matMul(matOrtho(-28.0f, 28.0f, -24.0f, 24.0f, 2.0f, 120.0f), matLookAt(lPos, lTarget, {0,1,0}));
@@ -519,7 +525,7 @@ void sceneRenderFrame(float dt) {
         Vec3 fwd = vNorm(vSub(base, eye)), rgt = vNorm(vCross(fwd, {0,1,0}));
         target = {base.x - rgt.x * 2.5f, base.y, base.z - rgt.z * 2.5f};
         camPos = {eye.x - rgt.x * 2.5f, eye.y, eye.z - rgt.z * 2.5f};
-    } else if (g_app.screen != SCR_DRIVE) {
+    } else if (!driveView) {
         g_app.menuAngle += dt * 0.14f;
         Vec3 base = {0.0f, 2.2f, tz};
         float d = 19.5f, pt = 0.22f;
@@ -547,13 +553,15 @@ void sceneRenderFrame(float dt) {
         glUniform3f(uSkySun, sunDir.x, sunDir.y, sunDir.z); glUniform3f(uSkyFwd, camFwd.x, camFwd.y, camFwd.z);
         glUniform3f(uSkyRight, camRight.x, camRight.y, camRight.z); glUniform3f(uSkyUp, camUp.x, camUp.y, camUp.z);
         glUniform1f(uSkyTan, std::tan(fovRad * 0.5f)); glUniform1f(uSkyAsp, aspect);
+        glUniform3f(uSkyHor, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]); glUniform3f(uSkyZen, rt.skyZen[0], rt.skyZen[1], rt.skyZen[2]);
         glBindVertexArray(g_skyVao); glDrawArrays(GL_TRIANGLES, 0, 3);
         glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
     }
-    float fogD = (g_app.cfg.fogDist == 0) ? 0.0050f : ((g_app.cfg.fogDist == 2) ? 0.0012f : 0.0024f);
+    float fogD = ((g_app.cfg.fogDist == 0) ? 0.0050f : ((g_app.cfg.fogDist == 2) ? 0.0012f : 0.0024f)) * rt.fogMul;
     glUseProgram(g_mainProg); glUniformMatrix4fv(uVP, 1, GL_FALSE, vp.m); glUniformMatrix4fv(uLS, 1, GL_FALSE, lightSpace.m);
     glUniform3f(uSun, sunDir.x, sunDir.y, sunDir.z); glUniform3f(uCam, camPos.x, camPos.y, camPos.z);
     glUniform1f(uFogD, fogD); glUniform1i(uShMode, g_app.cfg.shadowQ); glUniform1i(uStudio, studio ? 1 : 0);
+    glUniform3f(uSunCol, rt.sunCol[0], rt.sunCol[1], rt.sunCol[2]); glUniform3f(uFogCol, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
     if (studio) {
         dBox(true, 0, -0.02f, 0, 80.0f, 0.04f, 80.0f, 1, 1, 1, 0.0f, 3);

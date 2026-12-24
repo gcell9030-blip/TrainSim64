@@ -586,9 +586,10 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
     if (action == 1 || action == 3 || action == 6) {
         if (action == 1 && g_app.screen == SCR_MENU && g_app.pressBtn >= 10 && aIdx >= 0 && aIdx < count) {
             int bi = g_app.pressBtn - 10;
-            if (inRect(menuBtnRect(m, bi), xs[aIdx], ys[aIdx]))
+            if (inRect(menuBtnRect(m, bi), xs[aIdx], ys[aIdx])) {
                 if (bi == 2) g_app.prevScreen = SCR_MENU;
                 g_app.screen = (bi == 0) ? SCR_ROUTES : (bi == 1 ? SCR_RAILYARD : SCR_OPTIONS);
+            }
         }
         if (action == 6 && aIdx >= 0 && aIdx < count) {
             int pid = ids[aIdx]; for (int lv = 0; lv < 5; ++lv) if (g_leverPid[lv] == pid) g_leverPid[lv] = -1;

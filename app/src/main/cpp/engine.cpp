@@ -10,6 +10,15 @@ const TrainDef kTrains[kTrainCount] = {
     {"Lokomotif Diesel 03", "Diesel Merah-Hitam  ·  6 Gandar", "Diesel-Elektrik C-C  |  6 Gandar  |  Maks 100 KM/H", 2, 100.0f},
 };
 
+const RouteDef kRoutes[kRouteCount] = {
+    {"Test Track 1067 mm", "Jalur Datar LAA - Siang", "1.6 km loop  |  1067 mm  |  LAA 1500V  |  50/70/80 KM/H",
+     true, 70.0f, 50.0f, 80.0f, {0.58f,0.72f,0.38f}, {1.68f,1.56f,1.38f}, {0.68f,0.80f,0.94f}, {0.14f,0.37f,0.78f}, {0.30f,0.38f,0.22f}, 1.0f, 5},
+    {"Lintas Pegunungan", "Non-LAA Sejuk - Berkabut", "1.6 km loop  |  1067 mm  |  Non-LAA  |  40/50/60 KM/H",
+     false, 60.0f, 40.0f, 50.0f, {0.42f,0.68f,0.60f}, {1.45f,1.50f,1.52f}, {0.74f,0.82f,0.86f}, {0.28f,0.44f,0.62f}, {0.22f,0.34f,0.20f}, 1.85f, 7},
+    {"Koridor Kota Sore", "Jalur LAA - Golden Hour", "1.6 km loop  |  1067 mm  |  LAA 1500V  |  50/70/90 KM/H",
+     true, 70.0f, 50.0f, 90.0f, {0.78f,0.26f,0.56f}, {1.95f,1.18f,0.68f}, {0.92f,0.64f,0.42f}, {0.20f,0.30f,0.58f}, {0.32f,0.33f,0.24f}, 1.20f, 4},
+};
+
 AppState g_app;
 static std::chrono::steady_clock::time_point g_lastFrame;
 
@@ -80,8 +89,32 @@ JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeRender(JNIEnv*, jc
     auto now = std::chrono::steady_clock::now();
     float dt = std::min(0.05f, std::chrono::duration<float>(now - g_lastFrame).count());
     g_lastFrame = now;
-    stepPhysics(dt);
-    sceneRenderFrame(dt);
+    if (g_app.screen == SCR_LOADING) {
+        if (g_app.loadStep == 0) {
+            resetTrainState();
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, g_app.width, g_app.height);
+            glClearColor(0.04f, 0.06f, 0.09f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            g_app.loadProg = 0.20f; g_app.loadStep = 1;
+        } else if (g_app.loadStep <= 4) {
+            sceneRenderFrame(0.0f);
+            g_app.loadProg = 0.38f + g_app.loadStep * 0.14f;
+            g_app.loadStep++;
+        } else {
+            sceneRenderFrame(0.0f);
+            glFinish();
+            g_app.loadProg = 1.0f; g_app.loadFade = 1.0f;
+            g_app.screen = SCR_DRIVE;
+        }
+    } else {
+        stepPhysics(dt);
+        sceneRenderFrame(dt);
+        if (g_app.screen == SCR_DRIVE && g_app.loadFade > 0.0f) {
+            float nf = g_app.loadFade - dt * 2.4f;
+            g_app.loadFade = (nf > 0.0f) ? nf : 0.0f;
+        }
+    }
     uiDraw();
     if (g_app.cfg.fpsCap == 0) {
         auto elapsed = std::chrono::steady_clock::now() - now;

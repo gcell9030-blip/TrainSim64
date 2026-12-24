@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #define LOG_TAG "TrainSim64"
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, VA_ARGS)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 struct Vec3 { float x, y, z; };
 struct Mat4 { float m[16]; };
 inline Vec3 vSub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -90,13 +90,14 @@ int kind;
 float maxKmh;
 };
 struct RouteDef {
-const char* name;
-const char* sub;
-const char* info;
-bool hasLaa;
-float fogScale;
-float sunX, sunY, sunZ;
-float skyHorR, skyHorG, skyHorB;
+    const char* name;
+    const char* sub;
+    const char* spec;
+    bool hasLaa;
+    float lim0, lim1, lim2;
+    float sunDir[3], sunCol[3], skyHor[3], skyZen[3], groundCol[3];
+    float fogMul;
+    int treeStep;
 };
 constexpr int kTrainCount = 3;
 constexpr int kRouteCount = 3;
@@ -110,7 +111,7 @@ Settings cfg;
 std::atomic<bool> cfgDirty{false};
 int selectedTrain = 0, selectedRoute = 0, camMode = 0;
 int loadStep = 0;
-float loadProgress = 0.0f;
+float loadProg = 0.0f, loadFade = 0.0f;
 float yaw = 2.42f, pitch = 0.24f, dist = 18.0f, menuAngle = 2.25f;
 float ryYaw = 2.38f, ryPitch = 0.17f, ryDist = 21.0f;
 float cabYaw = 0.0f, cabPitch = -0.04f;
