@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "trainz_mod.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -243,6 +244,22 @@ void drawRailyard(const Metrics& m) {
     Rect bk = {m.w - 120*u, m.h - 48*u, 96*u, 28*u};
     uiRRect(bk.x, bk.y, bk.w, bk.h, 6*u, 0.18f, 0.22f, 0.28f, 0.95f);
     uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 10*u, 1, true, 1, 1, 1, 1, false);
+
+    { // ts64_mod_bar
+        static bool tsInitScan = false;
+        if (!tsInitScan) { trainzScanAll(); tsInitScan = true; }
+        float uu = m.u;
+        const auto& mods = trainzGetMods();
+        Rect mb = {24*uu, m.h - 48*uu, 300*uu, 34*uu};
+        uiRRect(mb.x, mb.y, mb.w, mb.h, 7*uu, 0.11f, 0.16f, 0.24f, 0.92f);
+        uiRRect(mb.x, mb.y, mb.w, mb.h, 7*uu, 0.30f, 0.72f, 1.0f, 0.45f, 1.0f*uu);
+        char mBuf[160];
+        if (mods.empty())
+            std::snprintf(mBuf, sizeof(mBuf), "Mod Trainz: 0  |  Tap Scan (/TrainSim64/trains)");
+        else
+            std::snprintf(mBuf, sizeof(mBuf), "Mod: %zu  |  %s (%s)", mods.size(), mods[0].name.c_str(), mods[0].imStatus.c_str());
+        uiText(mBuf, mb.x + 12*uu, mb.y + mb.h*0.5f, 8.6f*uu, 0, true, 0.88f, 0.95f, 1.0f, 0.96f, false);
+    }
 }
 
 void drawOptions(const Metrics& m) {
@@ -534,10 +551,11 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 }
             }
             if (inRect({px + 20*u, m.h - 50*u, 132*u, 32*u}, x, y)) { g_app.cfg = Settings{}; g_app.cfgDirty = true; }
-            else if (inRect(backBtnRect(m), x, y)) g_app.screen = SCR_MENU;
+            else if (inRect(backBtnRect(m), x, y)) g_app.screen = g_app.prevScreen;
             return;
         }
         if (g_app.screen == SCR_RAILYARD) {
+            if (inRect({24*u, m.h - 48*u, 300*u, 34*u}, x, y)) { trainzScanAll(); return; }
             for (int i = 0; i < kTrainCount; ++i) if (inRect({22*u, (78.0f + i * 62.0f)*u, 190*u, 54*u}, x, y)) { g_app.selectedTrain = i; return; }
             if (inRect({m.w - 224*u, m.h - 48*u, 94*u, 28*u}, x, y)) { g_app.headlightOn = !g_app.headlightOn; return; }
             if (inRect({m.w - 120*u, m.h - 48*u, 96*u, 28*u}, x, y)) { g_app.screen = SCR_MENU; return; }

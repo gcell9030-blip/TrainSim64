@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ts64InitModStorage();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -128,7 +129,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() { if (!nativeBackPressed()) super.onBackPressed(); }
-    @Override protected void onResume() { super.onResume(); glView.onResume(); hideSystemUI(); handler.post(tickTask); }
+    @Override protected void onResume() { super.onResume();
+        if (android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) ts64MkModDirs(); glView.onResume(); hideSystemUI(); handler.post(tickTask); }
     @Override protected void onPause() { handler.removeCallbacks(tickTask); glView.onPause(); super.onPause(); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideSystemUI(); }
 
@@ -179,4 +181,42 @@ public class MainActivity extends Activity {
     private static native void nativeUploadFont(byte[] pixels, int w, int h, float[] advances);
     private static native void nativeTouch(int action, int aIdx, int count, int[] ids, float[] xs, float[] ys);
     private static native boolean nativeBackPressed();
+
+    private void ts64InitModStorage() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                if (android.os.Environment.isExternalStorageManager()) {
+                    ts64MkModDirs();
+                } else {
+                    android.content.SharedPreferences sp = getSharedPreferences("ts64", MODE_PRIVATE);
+                    if (!sp.getBoolean("asked_all_files", false)) {
+                        sp.edit().putBoolean("asked_all_files", true).apply();
+                        try {
+                            startActivity(new android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                        } catch (Throwable t) {
+                            startActivity(new android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        }
+                    }
+                }
+            } else if (android.os.Build.VERSION.SDK_INT >= 23) {
+                if (checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{
+                        android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    }, 77);
+                } else ts64MkModDirs();
+            } else ts64MkModDirs();
+        } catch (Throwable ignored) {}
+    }
+    private void ts64MkModDirs() {
+        try {
+            java.io.File base = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "TrainSim64");
+            new java.io.File(base, "trains").mkdirs();
+            new java.io.File(base, "routes").mkdirs();
+        } catch (Throwable ignored) {}
+    }
 }
