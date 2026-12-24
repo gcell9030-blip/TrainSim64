@@ -14,15 +14,38 @@
 #define TZLOG(...) __android_log_print(ANDROID_LOG_INFO, "TrainSim64", __VA_ARGS__)
 #define TZERR(...) __android_log_print(ANDROID_LOG_ERROR, "TrainSim64", __VA_ARGS__)
 namespace {
-JNIEnv* g_env = nullptr; jclass g_actCls = nullptr; jmethodID g_decodeMid = nullptr;
+JNIEnv* g_env = nullptr; jclass g_actCls = nullptr; jmethodID g_decodeMid = nullptr, g_audLoadMid = nullptr, g_audStateMid = nullptr;
+jclass g_audCls = nullptr;
+std::string g_curName, g_curCarDir, g_curHornDir, g_curEngDir;
+bool g_curHasHorn = false;
 std::vector<TrainzModInfo> g_allAssets, g_traincars;
 std::unordered_map<std::string, std::string> g_kuidMap;
 std::string g_activeDir = "/storage/emulated/0/TrainSim64/trains", g_status = "Belum ada mod dipilih";
-struct AttPt { float pos[3] = {0, 0, 0}; };
+struct Mat4 { float m[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}; };
+Mat4 m4Id() { return Mat4{}; }
+Mat4 m4Mul(const Mat4& a, const Mat4& b) {
+    Mat4 r; std::memset(r.m, 0, 64);
+    for (int c=0;c<4;++c) for (int rw=0;rw<4;++rw) for (int k=0;k<4;++k) r.m[c*4+rw] += a.m[k*4+rw]*b.m[c*4+k];
+    return r;
+}
+Mat4 m4Trans(float x, float y, float z) { Mat4 r=m4Id(); r.m[12]=x; r.m[13]=y; r.m[14]=z; return r; }
+Mat4 m4RotX(float a) { Mat4 r=m4Id(); float c=std::cos(a), sn=std::sin(a); r.m[5]=c; r.m[6]=sn; r.m[9]=-sn; r.m[10]=c; return r; }
+Mat4 m4RotY(float a) { Mat4 r=m4Id(); float c=std::cos(a), sn=std::sin(a); r.m[0]=c; r.m[2]=-sn; r.m[8]=sn; r.m[10]=c; return r; }
+Mat4 m4RotZ(float a) { Mat4 r=m4Id(); float c=std::cos(a), sn=std::sin(a); r.m[0]=c; r.m[1]=sn; r.m[4]=-sn; r.m[5]=c; return r; }
+Mat4 tzToGl(const Mat4& t) {
+    Mat4 g=m4Id();
+    g.m[0]=t.m[0];  g.m[1]=t.m[2];  g.m[2]=-t.m[1];
+    g.m[4]=t.m[8];  g.m[5]=t.m[10]; g.m[6]=-t.m[9];
+    g.m[8]=-t.m[4]; g.m[9]=-t.m[6]; g.m[10]=t.m[5];
+    g.m[12]=t.m[12]; g.m[13]=t.m[14]; g.m[14]=-t.m[13];
+    return g;
+}
+struct AttPt { Mat4 xf; };
 struct MeshPart {
     GLuint vao = 0, vbo = 0, ibo = 0, texId = 0; GLsizei indexCount = 0;
-    bool hasTex = false, rot180 = false; int alphaMode = 0;
-    float opacity = 1.0f, baseCol[3] = {0.75f, 0.75f, 0.78f}, tx = 0, ty = 0, tz = 0;
+    bool hasTex = false; int alphaMode = 0;
+    float opacity = 1.0f, baseCol[3] = {0.75f, 0.75f, 0.78f}, tyExtra = 0.0f;
+    Mat4 glXf;
 };
 struct LoadedMod { int idx = -1, tris = 0; bool ready = false; std::vector<MeshPart> parts; std::vector<GLuint> textures; } g_cur;
 int g_wantIdx = -1;
@@ -173,16 +196,24 @@ void parseAtch(const uint8_t* p, size_t sz, std::unordered_map<std::string, AttP
         uint32_t nlen = rdU32(p + off); off += 4; size_t adv = (nlen + 3u) & ~3u;
         if (nlen > 512 || off + adv + 48 > sz) break;
         std::string nm((const char*)(p + off), nlen); while (!nm.empty() && nm.back() == '\0') nm.pop_back();
-        off += (uint32_t)adv; AttPt a{{rdF32(p+off+36), rdF32(p+off+40), rdF32(p+off+44)}}; off += 48;
+        off += (uint32_t)adv;
+        AttPt a; a.xf = m4Id();
+        float r0=rdF32(p+off+0), r1=rdF32(p+off+4), r2=rdF32(p+off+8);
+        if (r0*r0 + r1*r1 + r2*r2 > 1e-4f) {
+            a.xf.m[0]=r0; a.xf.m[1]=r1; a.xf.m[2]=r2;
+            a.xf.m[4]=rdF32(p+off+12); a.xf.m[5]=rdF32(p+off+16); a.xf.m[6]=rdF32(p+off+20);
+            a.xf.m[8]=rdF32(p+off+24); a.xf.m[9]=rdF32(p+off+28); a.xf.m[10]=rdF32(p+off+32);
+        }
+        a.xf.m[12]=rdF32(p+off+36); a.xf.m[13]=rdF32(p+off+40); a.xf.m[14]=rdF32(p+off+44);
+        off += 48;
         std::string ln = lowStr(nm); size_t sl = ln.find_last_of('/');
         out[sl == std::string::npos ? ln : ln.substr(sl + 1)] = a; out[ln] = a;
     }
 }
 void loadImFile(const std::string& path,
     const std::unordered_map<std::string, std::string>& byB, const std::unordered_map<std::string, std::string>& byR,
-    std::unordered_map<std::string, TexInfo>& texCache,
-    float ox, float oy, float oz, bool rot180, bool isBogey,
-    std::unordered_map<std::string, AttPt>* attOut, bool skipTinyFlat) {
+    std::unordered_map<std::string, TexInfo>& texCache, const Mat4& worldTz, bool isBogey,
+    std::unordered_map<std::string, AttPt>* attOut, std::unordered_map<std::string, AttPt>* attGlob, bool skipTinyFlat) {
     std::vector<uint8_t> b;
     if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) return;
     std::string imDir = dirName(path); float minZ = 0, maxZ = 1; bool hasInfo = false;
@@ -192,7 +223,7 @@ void loadImFile(const std::string& path,
         if (pos + 8 + (size_t)sz > b.size()) break;
         const uint8_t* pay = b.data() + pos + 8; pos += 8 + sz;
         if (!std::memcmp(tag, "INFO", 4) && sz >= 68) { minZ = rdF32(pay+52); maxZ = rdF32(pay+64); hasInfo = true; }
-        else if (!std::memcmp(tag, "ATCH", 4) && attOut) parseAtch(pay, sz, *attOut);
+        else if (!std::memcmp(tag, "ATCH", 4)) { if (attOut) parseAtch(pay, sz, *attOut); if (attGlob) parseAtch(pay, sz, *attGlob); }
         else if (!std::memcmp(tag, "CHNK", 4) && sz > 16) {
             std::string diffTex; float opacity = 1.0f, bc[3] = {0.8f, 0.8f, 0.82f};
             bool hasMat = false, hasGeom = false; size_t gOff = 0, gSz = 0;
@@ -214,7 +245,7 @@ void loadImFile(const std::string& path,
                                     uint32_t tType = rdU32(subp + mp), tLen = rdU32(subp + mp + 4); mp += 8;
                                     size_t tAdv = (tLen + 3u) & ~3u; if (tLen > 1024 || mp + tAdv + 4 > ss) break;
                                     std::string tp((const char*)(subp + mp), tLen); while (!tp.empty() && tp.back()=='\0') tp.pop_back();
-                                    mp += tAdv + 4; if (firstTex.empty()) firstTex = tp;
+                                    mp += tAdv + 4; if (tType == 0 && firstTex.empty()) firstTex = tp;
                                     if (tType == 1 && diffTex.empty()) diffTex = tp;
                                 }
                                 if (diffTex.empty()) diffTex = firstTex;
@@ -238,7 +269,7 @@ void loadImFile(const std::string& path,
                 verts[vi*8+6]=rdF32(vp+12); verts[vi*8+7]=rdF32(vp+16);
             }
             std::vector<uint16_t> idx(nI); std::memcpy(idx.data(), gp + iO, (size_t)nI*2);
-            MeshPart pt; pt.indexCount=(GLsizei)nI; pt.opacity=opacity; pt.tx=ox; pt.ty=oy; pt.tz=oz; pt.rot180=rot180;
+            MeshPart pt; pt.indexCount=(GLsizei)nI; pt.opacity=opacity; pt.glXf=tzToGl(worldTz);
             pt.baseCol[0]=bc[0]; pt.baseCol[1]=bc[1]; pt.baseCol[2]=bc[2];
             if (hasMat && !diffTex.empty()) {
                 TexInfo ti = loadTrainzTex(diffTex, imDir, byB, byR, texCache);
@@ -258,10 +289,10 @@ void loadImFile(const std::string& path,
         for (size_t i = startPart; i < g_cur.parts.size(); ++i) { glDeleteVertexArrays(1,&g_cur.parts[i].vao); glDeleteBuffers(1,&g_cur.parts[i].vbo); glDeleteBuffers(1,&g_cur.parts[i].ibo); }
         g_cur.parts.resize(startPart); return;
     }
-    if (isBogey && hasInfo && minZ < -0.15f && minZ > -0.75f) for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].ty += -minZ;
+    if (isBogey && hasInfo && minZ < -0.15f && minZ > -0.75f) for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].tyExtra += -minZ;
     g_cur.tris += fileTris; TZLOG("IM loaded %s tris=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, minZ, maxZ);
 }
-struct CfgMesh { std::string mesh, att; bool autoCreate = false; };
+struct CfgMesh { std::string key, mesh, att, attParent; bool autoCreate = false; float pos[3]={0,0,0}, ori[3]={0,0,0}; };
 struct CfgBog { int slot = 0; bool rev = false; std::string kuid; };
 void parseConfigMeta(const std::string& path, TrainzModInfo& m) {
     std::ifstream f(path); if (!f) return; std::string line; int depth = 0; bool first = true;
@@ -273,17 +304,24 @@ void parseConfigMeta(const std::string& path, TrainzModInfo& m) {
         bool oe = (line.back()=='{'); if (oe) { line.pop_back(); line = trimStr(line); }
         size_t sp = 0; while (sp < line.size() && (unsigned char)line[sp] > ' ') sp++;
         std::string k = lowStr(line.substr(0, sp)), v = sp < line.size() ? trimStr(line.substr(sp)) : "";
-        if (depth == 0) { if (k=="username" && !v.empty()) m.name=unquote(v); else if (k=="kuid" && !v.empty()) m.kuid=normKuid(v); else if (k=="kind" && !v.empty()) m.kind=lowStr(unquote(v)); }
+        if (depth == 0) { if (k=="username" && !v.empty()) m.name=unquote(v); else if (k=="kuid" && !v.empty()) m.kuid=normKuid(v); else if (k=="kind" && !v.empty()) m.kind=lowStr(unquote(v)); else if (k=="hornsound" && !v.empty()) m.hornKuid=normKuid(v); else if (k=="enginesound" && !v.empty()) m.engKuid=normKuid(v); }
         if (k=="mesh" && m.meshFile.empty() && !v.empty() && endsWithCI(unquote(v), ".im")) m.meshFile = unquote(v);
         if (oe) depth++;
     }
 }
 void parseConfigFull(const std::string& path, std::vector<CfgMesh>& meshes, std::vector<CfgBog>& bogeys) {
+    auto parseVec3 = [](const std::string& raw, float out[3]) {
+        const char* q = raw.c_str();
+        for (int i=0;i<3 && *q;++i) {
+            while (*q==' '||*q=='\t'||*q==',') q++;
+            char* end=nullptr; out[i]=std::strtof(q,&end); if (end==q) break; q=end;
+        }
+    };
     std::ifstream f(path); if (!f) return; std::string line, sec, prev; int depth=0, sDep=-1, eDep=-1;
     CfgMesh cm; CfgBog cb; bool first = true;
     auto onOpen = [&](const std::string& tok) {
         if (depth==0 && (tok=="mesh-table" || tok=="bogeys")) { sec = tok; sDep = depth; }
-        else if (!sec.empty() && depth==sDep+1) { eDep = depth; cm = CfgMesh{}; cb = CfgBog{}; if (sec=="bogeys") cb.slot = std::atoi(tok.c_str()); }
+        else if (!sec.empty() && depth==sDep+1) { eDep = depth; cm = CfgMesh{}; cm.key = tok; cb = CfgBog{}; if (sec=="bogeys") cb.slot = std::atoi(tok.c_str()); }
         depth++;
     };
     while (std::getline(f, line)) {
@@ -301,8 +339,13 @@ void parseConfigFull(const std::string& path, std::vector<CfgMesh>& meshes, std:
         size_t sp = 0; while (sp < line.size() && (unsigned char)line[sp] > ' ') sp++;
         std::string k = lowStr(line.substr(0, sp)), v = sp < line.size() ? unquote(line.substr(sp)) : "";
         if (v.empty()) { prev = k; continue; }
-        if (sec=="mesh-table" && depth==eDep+1) { if (k=="mesh") cm.mesh=v; else if (k=="att") cm.att=lowStr(v); else if (k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true"); }
-        else if (sec=="bogeys" && depth==eDep+1) { if (k=="bogey") cb.kuid=normKuid(v); else if (k=="reversed") cb.rev=(v=="1"); }
+        if (sec=="mesh-table" && depth==eDep+1) {
+            if (k=="mesh") cm.mesh=v; else if (k=="att") cm.att=lowStr(v);
+            else if (k=="att-parent") cm.attParent=lowStr(v);
+            else if (k=="position") parseVec3(v, cm.pos);
+            else if (k=="orientation") parseVec3(v, cm.ori);
+            else if (k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true");
+        } else if (sec=="bogeys" && depth==eDep+1) { if (k=="bogey") cb.kuid=normKuid(v); else if (k=="reversed") cb.rev=(v=="1"); }
     }
 }
 void freeLoaded() {
@@ -361,7 +404,7 @@ void main() {
     float nd = max(dot(n, l), 0.0), sh = calcSh(vLP, n, l);
     vec3 amb = (uStudioMode == 1)
         ? alb * mix(vec3(0.46,0.48,0.52), vec3(0.70,0.72,0.76), n.y*0.5+0.5)
-        : alb * mix(vec3(0.18,0.20,0.22), vec3(0.32,0.40,0.56), n.y*0.5+0.5);
+        : alb * mix(vec3(0.32,0.34,0.38), vec3(0.50,0.56,0.68), n.y*0.5+0.5);
     vec3 sc = (uStudioMode == 1) ? vec3(1.25,1.24,1.22) : uSunCol;
     vec3 col = amb + alb * sc * nd * (1.0 - sh * (uStudioMode == 1 ? 0.55 : 1.0));
     col += sc * (pow(max(dot(n, h), 0.0), 28.0) * 0.16 * (1.0 - sh));
@@ -369,6 +412,7 @@ void main() {
         float d = length(uCamPos - vWP);
         col = mix(col, toLin(uFogCol), clamp(1.0 - exp(-uFogD*uFogD*d*d), 0.0, 1.0));
     }
+    col = pow(clamp(col, vec3(0.0001), vec3(1.0)), vec3(1.0/2.2));
     fragColor = vec4(col, a);
 })";
     GLuint v = compileSh(GL_VERTEX_SHADER, vs), f = compileSh(GL_FRAGMENT_SHADER, fs);
@@ -390,33 +434,64 @@ void ensureLoaded() {
     if (g_cur.ready && g_cur.idx == g_wantIdx) return;
     freeLoaded(); g_cur.idx = g_wantIdx;
     const TrainzModInfo& m = g_traincars[g_wantIdx];
+    g_curName = m.name; g_curCarDir = m.dir;
+    auto ih = g_kuidMap.find(m.hornKuid); g_curHornDir = (ih != g_kuidMap.end()) ? ih->second : "";
+    auto ie = g_kuidMap.find(m.engKuid); g_curEngDir = (ie != g_kuidMap.end()) ? ie->second : "";
+    g_curHasHorn = false;
+    if (!g_curHornDir.empty()) {
+        std::unordered_map<std::string, std::string> hb, hr; indexDir(g_curHornDir, "", hb, hr);
+        for (const auto& kv : hb) if (endsWithCI(kv.first, ".wav")) { g_curHasHorn = true; break; }
+    }
     std::unordered_map<std::string, std::string> byB, byR; indexDir(m.dir, "", byB, byR);
     std::unordered_map<std::string, TexInfo> texC; std::unordered_map<std::string, AttPt> atts;
+    std::unordered_map<std::string, std::unordered_map<std::string, AttPt>> attsByKey;
     std::vector<CfgMesh> meshes; std::vector<CfgBog> bogeys;
     std::string cfg = findFile(m.dir, "config.txt", byB, byR);
     if (!cfg.empty()) parseConfigFull(cfg, meshes, bogeys);
-    for (const auto& cm : meshes) {
-        if (!cm.autoCreate || !endsWithCI(cm.mesh, ".im")) continue;
-        std::string lm = lowStr(cm.mesh);
-        if (lm.find("sway")==std::string::npos && lm.find("invis")==std::string::npos && !cm.att.empty()) continue;
-        std::string fp = findFile(m.dir, cm.mesh, byB, byR);
-        if (!fp.empty()) loadImFile(fp, byB, byR, texC, 0, 0, 0, false, false, &atts, true);
-    }
-    for (const auto& cm : meshes) {
-        if (!cm.autoCreate || !endsWithCI(cm.mesh, ".im")) continue;
-        std::string lm = lowStr(cm.mesh);
-        if (lm.find("sway")!=std::string::npos || lm.find("invis")!=std::string::npos || cm.att.empty()) continue;
-        float ox=0, oy=0, oz=0;
-        if (cm.att != "a.origin") {
-            auto ia = atts.find(cm.att); if (ia == atts.end()) continue;
-            ox=ia->second.pos[0]; oy=ia->second.pos[2]; oz=-ia->second.pos[1];
+    std::unordered_map<std::string, int> keyIdx;
+    for (int i = 0; i < (int)meshes.size(); ++i) if (!meshes[i].key.empty()) keyIdx[meshes[i].key] = i;
+    std::vector<uint8_t> done(meshes.size(), 0);
+    std::vector<Mat4> wMats(meshes.size(), m4Id());
+    auto locMat = [](const CfgMesh& cm) {
+        return m4Mul(m4Trans(cm.pos[0], cm.pos[1], cm.pos[2]),
+                     m4Mul(m4RotZ(cm.ori[2]), m4Mul(m4RotX(cm.ori[0]), m4RotY(cm.ori[1]))));
+    };
+    for (int pass = 0; pass < 6; ++pass) {
+        bool any = false;
+        for (int i = 0; i < (int)meshes.size(); ++i) {
+            if (done[i]) continue;
+            const CfgMesh& cm = meshes[i];
+            if (!cm.autoCreate || !endsWithCI(cm.mesh, ".im")) { done[i] = 1; continue; }
+            std::string lm = lowStr(cm.mesh);
+            if (lm.find("shadow") != std::string::npos) { done[i] = 1; continue; }
+            Mat4 parentXf = m4Id(); bool parentReady = true; int pIdx = -1;
+            if (!cm.attParent.empty()) {
+                auto ip = keyIdx.find(cm.attParent);
+                if (ip != keyIdx.end()) { pIdx = ip->second; if (!done[pIdx]) parentReady = false; else parentXf = wMats[pIdx]; }
+            }
+            if (!parentReady) continue;
+            Mat4 attXf = m4Id();
+            if (!cm.att.empty() && cm.att != "a.origin") {
+                bool found = false;
+                if (pIdx >= 0) {
+                    auto ik = attsByKey.find(meshes[pIdx].key);
+                    if (ik != attsByKey.end()) { auto ia = ik->second.find(cm.att); if (ia != ik->second.end()) { attXf = ia->second.xf; found = true; } }
+                }
+                if (!found) { auto ia = atts.find(cm.att); if (ia != atts.end()) { attXf = ia->second.xf; found = true; } }
+                if (!found && cm.attParent.empty() && pass < 2) continue;
+                if (!found) { done[i] = 1; continue; }
+            }
+            Mat4 wXf = m4Mul(m4Mul(parentXf, attXf), locMat(cm));
+            wMats[i] = wXf; done[i] = 1; any = true;
+            std::string fp = findFile(m.dir, cm.mesh, byB, byR);
+            bool isRoot = (cm.attParent.empty() && cm.att.empty()) || lm.find("sway") != std::string::npos || lm.find("invis") != std::string::npos;
+            if (!fp.empty()) loadImFile(fp, byB, byR, texC, wXf, false, &attsByKey[cm.key], &atts, isRoot);
         }
-        std::string fp = findFile(m.dir, cm.mesh, byB, byR);
-        if (!fp.empty()) loadImFile(fp, byB, byR, texC, ox, oy, oz, false, false, &atts, false);
+        if (!any) break;
     }
     if (g_cur.parts.empty() && !m.meshFile.empty()) {
         std::string fp = findFile(m.dir, m.meshFile, byB, byR);
-        if (!fp.empty()) loadImFile(fp, byB, byR, texC, 0, 0, 0, false, false, &atts, false);
+        if (!fp.empty()) loadImFile(fp, byB, byR, texC, m4Id(), false, nullptr, &atts, false);
     }
     int bogOk = 0;
     for (const auto& bg : bogeys) {
@@ -429,18 +504,19 @@ void ensureLoaded() {
         for (const auto& x : bm) if (x.autoCreate && endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
         if (bIm.empty()) for (const auto& x : bm) if (endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
         if (bIm.empty()) continue;
-        float ox=0, oy=0, oz=(bg.slot==0 ? 3.6f : -3.6f);
+        Mat4 bXf = m4Trans(0, bg.slot == 0 ? 3.6f : -3.6f, 0);
         auto ia = atts.find(bg.slot == 0 ? "a.bog0" : "a.bog1");
-        if (ia != atts.end()) { ox=ia->second.pos[0]; oy=ia->second.pos[2]; oz=-ia->second.pos[1]; }
-        loadImFile(bIm, bb, br, texC, ox, oy, oz, bg.rev, true, nullptr, false); bogOk++;
+        if (ia != atts.end()) bXf = ia->second.xf;
+        if (bg.rev) bXf = m4Mul(bXf, m4RotZ(3.14159265f));
+        loadImFile(bIm, bb, br, texC, bXf, true, nullptr, nullptr, false); bogOk++;
     }
     g_cur.ready = true; char buf[160];
-    std::snprintf(buf, sizeof(buf), "%zu mesh | %dK tri | %zu tex | %d bogey", g_cur.parts.size(), g_cur.tris/1000, g_cur.textures.size(), bogOk);
+    std::snprintf(buf, sizeof(buf), "%zu mesh | %dK tri | %zu tex | %d bogey%s", g_cur.parts.size(), g_cur.tris/1000, g_cur.textures.size(), bogOk, g_curHasHorn ? " | WAV" : "");
     g_status = buf; TZLOG("Loaded '%s': %s", m.name.c_str(), buf);
 }
-void buildModel(float m[16], float x, float y, float z, bool rot180) {
-    std::memset(m, 0, 64); m[0] = rot180 ? -1.0f : 1.0f; m[5] = 1.0f; m[10] = rot180 ? -1.0f : 1.0f;
-    m[12] = x; m[13] = y; m[14] = z; m[15] = 1.0f;
+void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
+    std::memcpy(m, pt.glXf.m, 64);
+    m[13] += pt.tyExtra + 0.38f + yOff; m[14] += tz;
 }
 void scanRoot(const char* rootDir) {
     DIR* d = opendir(rootDir); if (!d) return; g_activeDir = rootDir;
@@ -463,6 +539,19 @@ void scanRoot(const char* rootDir) {
 } // namespace
 void trainzSetJni(JNIEnv* env, jclass cls) {
     g_env = env;
+    g_tzProg = 0; uTzVP=uTzMod=uTzLS=uTzTex=uTzShMap=uTzHasTex=uTzAlphaMode=uTzStudio=uTzShMode=-1;
+    uTzOpacity=uTzBaseCol=uTzSunDir=uTzSunCol=uTzFogCol=uTzFogD=uTzCamPos=-1;
+    g_cur = LoadedMod{}; g_status = "Memuat ulang mod...";
+    TZLOG("GL context recreated -> reset shader & mod handles");
+    if (!g_audCls) {
+        jclass lc = env->FindClass("dev/trainsim64/TrainzAudio");
+        if (lc) {
+            g_audCls = (jclass)env->NewGlobalRef(lc);
+            g_audLoadMid = env->GetStaticMethodID(g_audCls, "loadMod", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+            g_audStateMid = env->GetStaticMethodID(g_audCls, "setState", "(IZZZ)V");
+            env->DeleteLocalRef(lc);
+        } else env->ExceptionClear();
+    }
     if (!g_actCls && cls) {
         g_actCls = (jclass)env->NewGlobalRef(cls);
         g_decodeMid = env->GetStaticMethodID(g_actCls, "decodeTexRgba", "(Ljava/lang/String;I)[B");
@@ -483,13 +572,28 @@ void trainzScanAll() {
 const std::vector<TrainzModInfo>& trainzGetMods() { return g_traincars; }
 const char* trainzGetActiveDir() { return g_activeDir.c_str(); }
 const char* trainzGetActiveStatus() { return g_status.c_str(); }
-void trainzRequestLoad(int traincarIdx) { g_wantIdx = traincarIdx; g_cur.ready = false; }
+const char* trainzGetActiveName() { return g_curName.empty() ? "Mod Trainz" : g_curName.c_str(); }
+bool trainzHasModHorn() { return g_curHasHorn; }
+void trainzSyncAudio(int notch0to8, bool driving, bool hornHeld, bool muted) {
+    if (!g_env || !g_audCls || !g_audLoadMid || !g_audStateMid) return;
+    static std::string sentKey; std::string key = g_curCarDir + "|" + g_curHornDir + "|" + g_curEngDir;
+    if (!g_curCarDir.empty() && key != sentKey) {
+        sentKey = key;
+        jstring jc = g_env->NewStringUTF(g_curCarDir.c_str());
+        jstring jh = g_env->NewStringUTF(g_curHornDir.c_str());
+        jstring je = g_env->NewStringUTF(g_curEngDir.c_str());
+        g_env->CallStaticVoidMethod(g_audCls, g_audLoadMid, jc, jh, je);
+        g_env->DeleteLocalRef(jc); g_env->DeleteLocalRef(jh); g_env->DeleteLocalRef(je);
+    }
+    g_env->CallStaticVoidMethod(g_audCls, g_audStateMid, (jint)notch0to8, (jboolean)driving, (jboolean)hornHeld, (jboolean)muted);
+}
+void trainzRequestLoad(int traincarIdx) { g_wantIdx = traincarIdx; g_cur.ready = false; if (traincarIdx>=0 && traincarIdx<(int)g_traincars.size()) g_curName=g_traincars[traincarIdx].name; }
 void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz) {
     (void)uShLS; (void)ls16; ensureLoaded(); if (!g_cur.ready || uShModel < 0) return;
     glDisable(GL_CULL_FACE);
     for (const auto& pt : g_cur.parts) {
         if (pt.alphaMode == 2) continue;
-        float mod[16]; buildModel(mod, pt.tx, pt.ty + 0.38f + yOff, pt.tz + tz, pt.rot180);
+        float mod[16]; buildModel(mod, pt, yOff, tz);
         glUniformMatrix4fv(uShModel, 1, GL_FALSE, mod);
         glBindVertexArray(pt.vao); glDrawElements(GL_TRIANGLES, pt.indexCount, GL_UNSIGNED_SHORT, nullptr);
     }
@@ -515,7 +619,7 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
         if (pass == 1) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE); }
         for (const auto& pt : g_cur.parts) {
             if ((pass == 0 && pt.alphaMode == 2) || (pass == 1 && pt.alphaMode != 2)) continue;
-            float mod[16]; buildModel(mod, pt.tx, pt.ty + 0.38f + yOff, pt.tz + tz, pt.rot180);
+            float mod[16]; buildModel(mod, pt, yOff, tz);
             glUniformMatrix4fv(uTzMod, 1, GL_FALSE, mod); glUniform1i(uTzHasTex, pt.hasTex ? 1 : 0);
             glUniform1i(uTzAlphaMode, pt.alphaMode); glUniform1f(uTzOpacity, pt.opacity); glUniform3fv(uTzBaseCol, 1, pt.baseCol);
             glBindTexture(GL_TEXTURE_2D, pt.hasTex ? pt.texId : 0);

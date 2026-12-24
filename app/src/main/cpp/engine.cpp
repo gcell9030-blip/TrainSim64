@@ -50,6 +50,7 @@ JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeSetClock(JNIEnv*, 
     g_app.clockH = h; g_app.clockM = m;
 }
 JNIEXPORT jboolean JNICALL Java_dev_trainsim64_MainActivity_nativeConsumeHorn(JNIEnv*, jclass) {
+    if (g_app.selectedMod >= 0 && trainzHasModHorn()) { g_app.hornTrig.store(false); return JNI_FALSE; }
     return g_app.hornTrig.exchange(false) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_dev_trainsim64_MainActivity_nativeConsumeSettingsDirty(JNIEnv*, jclass) {
@@ -89,6 +90,7 @@ JNIEXPORT jboolean JNICALL Java_dev_trainsim64_MainActivity_nativeBackPressed(JN
 }
 JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeRender(JNIEnv* env, jclass) {
     trainzSetEnv(env);
+    trainzSyncAudio(g_app.leverVal[1], g_app.screen == SCR_DRIVE && g_app.selectedMod >= 0, g_app.selectedMod >= 0 && g_app.hornFlash > 0.05f, !g_app.cfg.soundOn);
     auto now = std::chrono::steady_clock::now();
     float dt = std::min(0.05f, std::chrono::duration<float>(now - g_lastFrame).count());
     g_lastFrame = now;

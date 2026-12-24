@@ -129,9 +129,9 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() { if (!nativeBackPressed()) super.onBackPressed(); }
-    @Override protected void onResume() { super.onResume();
+    @Override protected void onResume() { super.onResume(); TrainzAudio.setPaused(false);
         if (android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) ts64MkModDirs(); glView.onResume(); hideSystemUI(); handler.post(tickTask); }
-    @Override protected void onPause() { handler.removeCallbacks(tickTask); glView.onPause(); super.onPause(); }
+    @Override protected void onPause() { handler.removeCallbacks(tickTask); TrainzAudio.setPaused(true); glView.onPause(); super.onPause(); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideSystemUI(); }
 
     private void hideSystemUI() {
