@@ -162,13 +162,13 @@ void main() {
     }
     if (uStudioMode == 0) {
                 vec3 _vd=normalize(uCamPos-vWorldPos),_sd=normalize(uSunDir);
-        vec3 _nn=vec3(0.0,1.0,0.0),_sc=toLin(uSunCol),_hc=toLin(uFogCol);
+        vec3 _nn=normalize(vNormal),_sc=toLin(uSunCol),_hc=toLin(uFogCol);
         float _fr=pow(max(1.0-max(dot(_nn,_vd),0.0),0.0001),4.0);
         float _nh=max(dot(_nn,normalize(_sd+_vd)),0.0001);
         float _g1=pow(_nh,110.0)*0.65+pow(_nh,18.0)*0.08;
         float _sh=smoothstep(0.03,0.35,dot(col,vec3(0.3,0.59,0.11)))*0.32+0.08;
         vec3 _sr=mix(_hc,_hc*vec3(0.62,0.8,1.25),max(_nn.y,0.0));
-        col+=_sr*_fr*_sh*0.75+_sc*_g1*(_sh+0.10);
+        float _sm=clamp(uSmoothness,0.0,1.0);col+=(_sr*_fr*_sh*0.65+_sc*_g1*(_sh+0.12))*mix(0.08,1.0,_sm);
         float _ms=pow(max(dot(-_vd,_sd),0.0001),5.0);
         vec3 _fc=mix(_hc,_sc,_ms*0.26);
         float fog = clamp(1.0 - exp(-length(uCamPos - vWorldPos) * uFogDensity), 0.0, 1.0);

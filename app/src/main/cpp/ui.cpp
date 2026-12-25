@@ -150,14 +150,16 @@ Rect backBtnRect(const Metrics& m) { float u = m.u; return {m.w - 122.0f*u, m.h 
 void drawMainMenu(const Metrics& m) {
     float u = m.u;
     // Sleek dark metallic Trainz 12-inspired left dock
-    uiGradV(0, 0, m.w * 0.48f, m.h, 0.03f, 0.05f, 0.08f, 0.55f, 0.55f);
+    for (int _k = 0; _k < 24; ++_k) { float _t = _k / 24.0f, _sw = (m.w * 0.58f) / 24.0f;
+        float _a = 0.62f * (1.0f - _t) * (1.0f - _t);
+        uiGradV(_k * _sw, 0, _sw + 1.0f, m.h, 0.03f, 0.05f, 0.08f, _a, _a); }
     uiRRect(14*u, 14*u, 222*u, m.h - 28*u, 12*u, 0.07f, 0.09f, 0.13f, 0.84f);
     uiRRect(14*u, 14*u, 222*u, m.h - 28*u, 12*u, 0.72f, 0.80f, 0.90f, 0.28f, 1.2f*u);
     uiRRect(24*u, 72*u, 202*u, 2.5f*u, 1.2f*u, 0.22f, 0.62f, 0.96f, 0.95f);
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  -  v0.9.4d", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  -  v0.9.5", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[4] = {"RUTE", "RAILYARD", "SURVEYOR", "OPTIONS"};
     const char* subs[4] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Editor rute, rel & objek", "Anti-aliasing, shadow & FPS"};
@@ -474,16 +476,22 @@ void drawDriveHud(const Metrics& m) {
 
 Rect svTopRect(const Metrics& m, int i) {
     float u = m.u;
-    if (i == 0) return {12*u, 8*u, 54*u, 24*u};
-    if (i == 1) return {m.w - 248*u, 8*u, 52*u, 24*u};
-    if (i == 2) return {m.w - 190*u, 8*u, 52*u, 24*u};
-    if (i == 3) return {m.w - 132*u, 8*u, 72*u, 24*u};
-    return {m.w - 54*u, 8*u, 42*u, 24*u};
+    if (i == 0) return {6*u, 4*u, 46*u, 24*u};
+    if (i == 1) return {56*u, 4*u, 44*u, 24*u};
+    if (i == 2) return {104*u, 4*u, 42*u, 24*u};
+    if (i == 3) return {m.w - 228*u, 4*u, 42*u, 24*u};
+    if (i == 4) return {m.w - 182*u, 4*u, 42*u, 24*u};
+    if (i == 5) return {m.w - 136*u, 4*u, 48*u, 24*u};
+    if (i == 6) return {m.w - 84*u, 4*u, 42*u, 24*u};
+    return {m.w - 38*u, 4*u, 32*u, 24*u};
 }
-Rect svToolRect(const Metrics& m, int i) { float u = m.u; return {12*u, (44.0f + i * 41.0f)*u, 64*u, 36*u}; }
+Rect svToolRect(const Metrics& m, int i) { float u = m.u; return {10*u, (38.0f + i * 31.0f)*u, 62*u, 28*u}; }
 Rect svActRect(const Metrics& m, int i) { float u = m.u; return {m.w - 72*u, (44.0f + i * 38.0f)*u, 60*u, 32*u}; }
-Rect svDrawerRect(const Metrics& m) { float u = m.u; return {m.w - 244*u, 44*u, 166*u, 266*u}; }
-Rect svDrawerTabRect(const Metrics& m, int t) { Rect d = svDrawerRect(m); float u = m.u; return {d.x + 5*u + t * 53*u, d.y + 6*u, 50*u, 22*u}; }
+Rect svDrawerRect(const Metrics& m) { float u = m.u; float h = std::min(212.0f*u, std::max(176.0f*u, m.h - 148.0f*u)); return {m.w - 210*u, 38*u, 170*u, h}; }
+Rect svDrawerTabRect(const Metrics& m, int t) { Rect d = svDrawerRect(m); float u = m.u; return {d.x + 6*u + t * 53*u, d.y + 4*u, 50*u, 18*u}; }
+Rect svSideTabRect(const Metrics& m, int t) { float u = m.u; return {m.w - 34*u, (38.0f + t * 38.0f)*u, 28*u, 34*u}; }
+Rect svWeselBtnRect(const Metrics& m) { float u = m.u; return {10*u, 195*u, 62*u, 26*u}; }
+Rect svPutusBtnRect(const Metrics& m) { float u = m.u; return {10*u, 224*u, 62*u, 24*u}; }
 const char* svToolName(int t) { static const char* kN[5] = {"PILIH","REL","WESEL","SPLINE","HAPUS"}; return kN[std::clamp(t,0,4)]; }
 const char* svSplineName(int st){static const char* kP[4]={"Jalan Aspal","Pagar Kawat","Tiang Listrik","Peron Beton"};return kP[std::clamp(st,0,3)];}
 const char* svStyleName(int st) { static const char* kS[3] = {"Kayu 1067 mm","Beton 1067 mm","LAA 1500V 1067"}; return kS[std::clamp(st,0,2)]; }
@@ -523,7 +531,7 @@ void surveyorDragMove(const Metrics& m, float sx, float sy) {
     sv.cursorX=sv.dragX1; sv.cursorZ=sv.dragZ1; float L=std::hypot(sv.dragX1-sv.dragX0,sv.dragZ1-sv.dragZ0);
     std::snprintf(sv.status,sizeof(sv.status),"%s %.0fm%s",isSp?svSplineName(sv.splineStyle):"Tarik Rel",L,hit>=0?" [SNAP]":"");
 }
-void surveyorDragEnd() {
+void surveyorDragEnd_orig() {
     auto& sv = g_app.sv; if (!sv.dragging) return; sv.dragging = false;
     bool isSp=sv.dragIsSpline; auto& ns=isSp?sv.spNodes:sv.nodes; auto& ss=isSp?sv.spSegs:sv.segs;
     int& nxt=isSp?sv.spNextId:sv.nextId; int& sn=isSp?sv.spSelNode:sv.selNode; int& sg=isSp?sv.spSelSeg:sv.selSeg;
@@ -535,6 +543,20 @@ void surveyorDragEnd() {
     if (aId!=bId && !svNSegEx(ss,aId,bId)) ss.push_back({aId,bId,isSp?sv.splineStyle:sv.trackStyle});
     sn=bId; sg=-1; sv.dirty=true; int dA=svNDeg(ss,aId), dB=svNDeg(ss,bId);
     std::snprintf(sv.status,sizeof(sv.status),"%s #%d->#%d (%.0fm)%s",isSp?"Spline":"Rel",aId,bId,L,(!isSp&&(dA>=3||dB>=3))?" [WESEL]":"");
+}
+void surveyorDragEnd() {
+    auto& sv = g_app.sv; int pt = sv.tool; size_t oldS = sv.segs.size();
+    surveyorDragEnd_orig();
+    if (pt == SV_TRACK && sv.segs.size() > oldS) {
+        int na = sv.segs.back().a, nb = sv.segs.back().b;
+        bool j1 = svAutoJunctionize(sv, nb, 2.0f);
+        bool j2 = svAutoJunctionize(sv, na, 2.0f);
+        int w = -1;
+        if (svNDeg(sv.segs, nb) >= 3) w = nb;
+        else if (svNDeg(sv.segs, na) >= 3) w = na;
+        if (w >= 0 && (j1 || j2 || svNDeg(sv.segs, w) >= 3))
+            std::snprintf(sv.status, sizeof(sv.status), "WESEL otomatis di Node #%d (%d jalur)", w, svNDeg(sv.segs, w));
+    }
 }
 void surveyorHandleTap(const Metrics& m, float sx, float sy) {
     auto& sv = g_app.sv; svEnsureStarter(sv); float rx=0,rz=0,gx=0,gz=0,pr=0; int hit=-1;
@@ -560,7 +582,7 @@ void surveyorHandleTap(const Metrics& m, float sx, float sy) {
     }
 }
 Rect svJoyRect(const Metrics& m){ float u=m.u; return {12*u, m.h-104*u, 70*u, 70*u}; }
-Rect svCamBtnRect(const Metrics& m, int i){ float u=m.u; return {m.w-72*u+(i&1)*32*u, m.h-116*u+(i>>1)*29*u, 28*u, 25*u}; }
+Rect svCamBtnRect(const Metrics& m, int i) { float u = m.u; return {m.w - 70*u + (i&1)*32*u, m.h - 102*u + (i>>1)*24*u, 28*u, 21*u}; }
 void svCamTick() {
     auto& sv = g_app.sv;
     double now=(double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()*1e-6;
@@ -604,108 +626,167 @@ void drawSurveyor(const Metrics& m) {
     svCamTick(); drawSvCamControls(m);
     float u = m.u; const auto& sv = g_app.sv;
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
-    uiGradV(0, 0, m.w, 40*u, 0.02f, 0.04f, 0.07f, 0.56f, 0.0f);
-    auto topPill = [&](const Rect& r, const char* lbl, bool act, float ar, float ag, float ab) {
-        uiRRect(r.x, r.y, r.w, r.h, 6*u, act?ar:0.08f, act?ag:0.11f, act?ab:0.16f, act?0.94f:0.82f);
-        uiRRect(r.x, r.y, r.w, r.h, 6*u, act?0.92f:0.72f, act?0.96f:0.80f, act?1.0f:0.90f, act?0.65f:0.28f, 1.0f*u);
-        uiText(lbl, r.x+r.w*0.5f, r.y+r.h*0.5f, 8.8f*u, 1, true, 0.97f, 0.98f, 1.0f, 1.0f, false);
+    int nW = svCountJunctions(sv);
+
+    // Top bar metallic ala Trainz
+    uiGradV(0, 0, m.w, 32*u, 0.05f, 0.08f, 0.12f, 0.92f, 0.84f);
+    uiRRect(0, 31*u, m.w, 1.2f*u, 0, 0.24f, 0.60f, 0.92f, 0.65f);
+    auto topBtn = [&](const Rect& r, const char* lbl, bool act, float ar, float ag, float ab, bool dim = false) {
+        uiRRect(r.x, r.y, r.w, r.h, 5*u, act?ar:0.10f, act?ag:0.14f, act?ab:0.20f, act?0.96f:(dim?0.56f:0.86f));
+        uiRRect(r.x, r.y, r.w, r.h, 5*u, act?0.90f:0.68f, act?0.96f:0.78f, act?1.0f:0.90f, act?0.65f:0.24f, 1.0f*u);
+        uiText(lbl, r.x+r.w*0.5f, r.y+r.h*0.5f, 8.0f*u, 1, true, dim?0.62f:0.97f, dim?0.68f:0.98f, dim?0.74f:1.0f, 1.0f, false);
     };
-    topPill(svTopRect(m,0), "MENU", false, 0,0,0);
-    float badgeW = std::min(190.0f*u, std::max(80.0f*u, m.w - 328.0f*u));
-    uiRRect(72*u, 8*u, badgeW, 24*u, 6*u, 0.07f, 0.10f, 0.14f, 0.80f);
-    uiRRect(72*u, 8*u, badgeW, 24*u, 6*u, 0.24f, 0.82f, 0.56f, 0.45f, 1.0f*u);
-    std::string rn = std::string("SURV: ") + rt.name + (sv.dirty ? " *" : "");
-    if (rn.size() > 24) rn = rn.substr(0, 22) + "..";
-    uiText(rn.c_str(), 80*u, 20*u, 8.6f*u, 0, true, 0.92f, 0.96f, 1.0f, 0.96f, false);
-    topPill(svTopRect(m,1), sv.showGrid?"GRID*":"GRID", sv.showGrid, 0.14f,0.50f,0.36f);
-    topPill(svTopRect(m,2), sv.snapGrid?"SNAP*":"SNAP", sv.snapGrid, 0.14f,0.44f,0.62f);
-    topPill(svTopRect(m,3), sv.camOrbit?"1J: ORB":"1J: PAN", sv.camOrbit, 0.66f,0.42f,0.14f);
-    topPill(svTopRect(m,4), "OPT", false, 0,0,0);
-    static const float kTC[5][3] = {{0.20f,0.52f,0.88f},{0.78f,0.58f,0.14f},{0.16f,0.64f,0.40f},{0.16f,0.58f,0.72f},{0.78f,0.22f,0.22f}};
-    static const char* kTSub[5] = {"Select","Track","Switch","Spline","Erase"};
+    topBtn(svTopRect(m,0), "MENU", false, 0,0,0);
+    topBtn(svTopRect(m,1), "UNDO", !sv.undoStack.empty(), 0.14f,0.40f,0.68f, sv.undoStack.empty());
+    topBtn(svTopRect(m,2), "SAVE", false, 0,0,0);
+    float bL = 152*u, bR = m.w - 234*u, bW = bR - bL;
+    if (bW > 64*u) {
+        uiRRect(bL, 4*u, bW, 24*u, 5*u, 0.04f, 0.06f, 0.09f, 0.78f);
+        uiRRect(bL, 4*u, bW, 24*u, 5*u, 0.24f, 0.76f, 0.96f, 0.30f, 0.9f*u);
+        std::string rn = std::string(rt.name) + (sv.dirty ? " *" : "");
+        if (rn.size() > 26) rn = rn.substr(0, 24) + "..";
+        uiText(rn.c_str(), bL + bW*0.5f, 16*u, 8.2f*u, 1, true, 0.88f, 0.94f, 1.0f, 0.96f, false);
+    }
+    topBtn(svTopRect(m,3), sv.showGrid?"GRID*":"GRID", sv.showGrid, 0.14f,0.50f,0.36f);
+    topBtn(svTopRect(m,4), sv.snapGrid?"SNAP*":"SNAP", sv.snapGrid, 0.14f,0.44f,0.62f);
+    topBtn(svTopRect(m,5), sv.camOrbit?"1J:ORB":"1J:PAN", sv.camOrbit, 0.66f,0.42f,0.14f);
+    topBtn(svTopRect(m,6), "RESET", false, 0,0,0);
+    topBtn(svTopRect(m,7), "OPT", false, 0,0,0);
+
+    // Left quick tools + WESEL + PUTUS
+    static const float kTC[5][3] = {{0.18f,0.50f,0.88f},{0.78f,0.56f,0.14f},{0.15f,0.62f,0.38f},{0.14f,0.56f,0.72f},{0.78f,0.22f,0.22f}};
+    static const char* kTSub[5] = {"Pilih","Rel/Auto","Wesel","Spline","Hapus"};
     for (int i = 0; i < 5; ++i) {
         Rect r = svToolRect(m, i); bool sel = (sv.tool == i);
-        uiRRect(r.x, r.y, r.w, r.h, 7*u, sel?kTC[i][0]:0.08f, sel?kTC[i][1]:0.10f, sel?kTC[i][2]:0.15f, sel?0.94f:0.84f);
-        uiRRect(r.x, r.y, r.w, r.h, 7*u, sel?0.95f:0.72f, sel?0.97f:0.80f, sel?1.0f:0.90f, sel?0.80f:0.22f, 1.0f*u);
-        uiText(svToolName(i), r.x+r.w*0.5f, r.y+13*u, 9.0f*u, 1, true, 1,1,1,1, false);
-        uiText(kTSub[i], r.x+r.w*0.5f, r.y+26*u, 6.8f*u, 1, false, 0.84f,0.90f,0.96f, sel?0.95f:0.72f, false);
+        uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?kTC[i][0]:0.07f, sel?kTC[i][1]:0.10f, sel?kTC[i][2]:0.14f, sel?0.95f:0.86f);
+        uiRRect(r.x, r.y, 3.0f*u, r.h - 6*u, 1.5f*u, kTC[i][0], kTC[i][1], kTC[i][2], sel?1.0f:0.80f);
+        uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?0.92f:0.68f, sel?0.96f:0.78f, sel?1.0f:0.90f, sel?0.70f:0.20f, 0.9f*u);
+        uiText(svToolName(i), r.x+r.w*0.5f+2*u, r.y+10.5f*u, 8.2f*u, 1, true, 1,1,1,1, false);
+        uiText(kTSub[i], r.x+r.w*0.5f+2*u, r.y+21.0f*u, 6.2f*u, 1, false, 0.84f,0.90f,0.96f, sel?0.95f:0.70f, false);
     }
-    const char* acts[5] = {"RESET","UNDO","SAVE","PUTUS","PANEL"};
-    for (int i = 0; i < 5; ++i) {
-        Rect r = svActRect(m, i);
-        bool active = (i==0) || (i==1 && !sv.undoStack.empty()) || (i==3 && (sv.selNode>=0||sv.selSeg>=0)) || (i==4);
-        bool hi = (i==3 && sv.selNode>=0) || (i==4 && sv.drawerOpen);
-        uiRRect(r.x, r.y, r.w, r.h, 7*u, hi?(i==4?0.14f:0.72f):0.08f, hi?(i==4?0.50f:0.46f):0.11f, hi?(i==4?0.68f:0.14f):0.16f, active?0.92f:0.62f);
-        uiText(acts[i], r.x+r.w*0.5f, r.y+r.h*0.5f, 8.4f*u, 1, true, active?0.97f:0.65f, active?0.98f:0.72f, active?1.0f:0.78f, 1.0f, false);
+    Rect wb = svWeselBtnRect(m);
+    bool swSel = (sv.selNode >= 0 && svNDeg(sv.segs, sv.selNode) >= 3);
+    uiRRect(wb.x, wb.y, wb.w, wb.h, 6*u, swSel?0.16f:(nW>0?0.11f:0.07f), swSel?0.68f:(nW>0?0.40f:0.10f), swSel?0.40f:(nW>0?0.26f:0.14f), 0.94f);
+    uiRRect(wb.x, wb.y, wb.w, wb.h, 6*u, nW>0?0.34f:0.62f, nW>0?0.92f:0.70f, nW>0?0.58f:0.80f, nW>0?0.78f:0.25f, 1.0f*u);
+    char wLbl[24]; if (nW > 0) std::snprintf(wLbl, sizeof(wLbl), "WESEL (%d)", nW); else std::snprintf(wLbl, sizeof(wLbl), "WESEL");
+    uiText(wLbl, wb.x+wb.w*0.5f, wb.y+wb.h*0.5f, 7.6f*u, 1, true, nW>0?0.98f:0.68f, 1.0f, nW>0?0.96f:0.74f, 1.0f, false);
+
+    Rect pb = svPutusBtnRect(m);
+    bool hasAny = (sv.selNode>=0 || sv.selSeg>=0 || sv.spSelNode>=0 || sv.spSelSeg>=0);
+    uiRRect(pb.x, pb.y, pb.w, pb.h, 6*u, hasAny?0.58f:0.07f, hasAny?0.36f:0.10f, hasAny?0.12f:0.14f, hasAny?0.92f:0.68f);
+    uiRRect(pb.x, pb.y, pb.w, pb.h, 6*u, hasAny?0.96f:0.62f, hasAny?0.74f:0.70f, hasAny?0.34f:0.80f, hasAny?0.65f:0.22f, 0.9f*u);
+    uiText("PUTUS", pb.x+pb.w*0.5f, pb.y+pb.h*0.5f, 7.8f*u, 1, true, hasAny?1.0f:0.64f, hasAny?0.98f:0.70f, hasAny?0.92f:0.76f, 1.0f, false);
+
+    // Right vertical collapsible tab rail (Trainz-style)
+    const char* sLbl[4] = {"REL", "SPL", "KRT", sv.drawerOpen ? ">>" : "<<"};
+    const float sCol[4][3] = {{0.82f,0.58f,0.14f},{0.14f,0.60f,0.78f},{0.24f,0.56f,0.92f},{0.22f,0.30f,0.40f}};
+    for (int t = 0; t < 4; ++t) {
+        Rect tr = svSideTabRect(m, t);
+        bool act = (t < 3 && sv.drawerOpen && sv.drawerTab == t);
+        uiRRect(tr.x, tr.y, tr.w, tr.h, 6*u, act?sCol[t][0]:0.07f, act?sCol[t][1]:0.10f, act?sCol[t][2]:0.14f, act?0.96f:0.86f);
+        uiRRect(tr.x, tr.y, tr.w, tr.h, 6*u, act?0.95f:0.62f, act?0.98f:0.74f, act?1.0f:0.88f, act?0.78f:0.28f, 1.0f*u);
+        uiText(sLbl[t], tr.x+tr.w*0.5f, tr.y+tr.h*0.5f, t==3?9.5f*u:7.6f*u, 1, true, 1,1,1,1, false);
     }
+
+    // Floating Trainz Inspector Panel
     if (sv.drawerOpen) {
         Rect d = svDrawerRect(m);
-        uiRRect(d.x, d.y, d.w, d.h, 10*u, 0.07f, 0.10f, 0.14f, 0.92f);
-        uiRRect(d.x, d.y, d.w, d.h, 10*u, 0.30f, 0.72f, 0.96f, 0.42f, 1.1f*u);
-        const char* tabs[3] = {"REL","SPLINE","KERETA"};
-        for (int t = 0; t < 3; ++t) {
-            Rect tr = svDrawerTabRect(m, t); bool act = (sv.drawerTab == t);
-            uiRRect(tr.x, tr.y, tr.w, tr.h, 5*u, act?0.16f:0.12f, act?0.48f:0.16f, act?0.78f:0.22f, act?0.96f:0.84f);
-            uiText(tabs[t], tr.x+tr.w*0.5f, tr.y+tr.h*0.5f, 7.6f*u, 1, true, 1,1,1, act?1.0f:0.72f, false);
-        }
-        if (sv.drawerTab == 0) {
-            uiText("GAYA REL", d.x+8*u, d.y+42*u, 7.4f*u, 0, true, 0.68f,0.82f,0.96f,0.92f, false);
+        int tab = std::clamp(sv.drawerTab, 0, 2);
+        uiRRect(d.x, d.y, d.w, d.h, 8*u, 0.06f, 0.09f, 0.14f, 0.93f);
+        uiRRect(d.x, d.y, d.w, d.h, 8*u, sCol[tab][0], sCol[tab][1], sCol[tab][2], 0.56f, 1.1f*u);
+        // Header strip
+        uiRRect(d.x+1*u, d.y+1*u, d.w-2*u, 20*u, 7*u, 0.09f, 0.14f, 0.21f, 0.96f);
+        uiRRect(d.x+6*u, d.y+21*u, d.w-12*u, 1.2f*u, 0, sCol[tab][0], sCol[tab][1], sCol[tab][2], 0.85f);
+        const char* hdrT[3] = {"TRACK  -  REL & WESEL", "SPLINE  -  SCENERY", "ROLLING STOCK  -  MOD"};
+        uiText(hdrT[tab], d.x+9*u, d.y+11*u, 7.2f*u, 0, true, 0.95f,0.97f,1.0f,1.0f, false);
+        uiText("x", d.x+d.w-12*u, d.y+11*u, 9.5f*u, 1, true, 0.82f,0.88f,0.96f,0.88f, false);
+
+        // Inset asset list box
+        uiRRect(d.x+6*u, d.y+25*u, d.w-12*u, 99*u, 5*u, 0.03f, 0.05f, 0.08f, 0.90f);
+        uiRRect(d.x+6*u, d.y+25*u, d.w-12*u, 99*u, 5*u, 0.45f, 0.62f, 0.82f, 0.22f, 0.8f*u);
+
+        float ay = d.y + d.h - 30*u;
+        float py = d.y + 128*u, ph = std::max(28.0f*u, ay - py - 4*u);
+        uiRRect(d.x+6*u, py, d.w-12*u, ph, 5*u, 0.05f, 0.09f, 0.14f, 0.88f);
+        uiRRect(d.x+6*u, py, d.w-12*u, ph, 5*u, 0.26f, 0.56f, 0.88f, 0.30f, 0.8f*u);
+
+        if (tab == 0) {
             for (int i = 0; i < 3; ++i) {
-                Rect r = {d.x+6*u, d.y+52*u+i*28*u, d.w-12*u, 24*u}; bool sel = (sv.trackStyle == i);
-                uiRRect(r.x, r.y, r.w, r.h, 5*u, sel?0.76f:0.11f, sel?0.56f:0.15f, sel?0.14f:0.20f, sel?0.96f:0.88f);
-                uiText(svStyleName(i), r.x+8*u, r.y+r.h*0.5f, 8.2f*u, 0, true, 1,1,1,1, false);
+                Rect r = {d.x+10*u, d.y+29*u+i*31*u, d.w-20*u, 27*u}; bool sel = (sv.trackStyle == i);
+                uiRRect(r.x, r.y, r.w, r.h, 4*u, sel?0.74f:0.10f, sel?0.52f:0.14f, sel?0.12f:0.19f, sel?0.95f:0.86f);
+                uiText(svStyleName(i), r.x+8*u, r.y+r.h*0.5f, 8.0f*u, 0, true, 1,1,1,1, false);
             }
-            char s1[32], s2[32], s3[32];
+            char s1[28], s2[28], s3[28];
             std::snprintf(s1, sizeof(s1), "Node   : %zu", sv.nodes.size());
             std::snprintf(s2, sizeof(s2), "Segmen : %zu", sv.segs.size());
-            std::snprintf(s3, sizeof(s3), "Wesel  : %d", svCountJunctions(sv));
-            uiRRect(d.x+6*u, d.y+140*u, d.w-12*u, 56*u, 6*u, 0.05f, 0.08f, 0.11f, 0.85f);
-            uiText(s1, d.x+14*u, d.y+153*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.95f, false);
-            uiText(s2, d.x+14*u, d.y+168*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.95f, false);
-            uiText(s3, d.x+14*u, d.y+183*u, 8.0f*u, 0, true, 0.36f,0.94f,0.62f,0.95f, false);
-            uiRRect(d.x+6*u, d.y+206*u, d.w-12*u, 24*u, 5*u, 0.18f, 0.30f, 0.44f, 0.94f);
-            uiText("PUTUS RANTAI", d.x+d.w*0.5f, d.y+218*u, 8.0f*u, 1, true, 1,1,1,1, false);
+            std::snprintf(s3, sizeof(s3), "Wesel  : %d", nW);
+            uiText(s1, d.x+12*u, py+ph*0.24f, 7.2f*u, 0, false, 0.88f,0.93f,0.98f,0.95f, false);
+            uiText(s2, d.x+12*u, py+ph*0.51f, 7.2f*u, 0, false, 0.88f,0.93f,0.98f,0.95f, false);
+            uiText(s3, d.x+12*u, py+ph*0.78f, 7.4f*u, 0, true, 0.34f,0.94f,0.60f,0.98f, false);
+            // Mini junction preview diagram
+            float ix = d.x + d.w - 46*u, iy = py + 5*u, iw = 36*u, ih = ph - 10*u, my = iy + ih*0.60f;
+            uiRRect(ix, iy, iw, ih, 4*u, 0.03f, 0.05f, 0.09f, 0.92f);
+            uiRRect(ix+4*u, my-1.4f*u, iw-8*u, 2.8f*u, 1*u, 0.72f,0.78f,0.88f,0.90f);
+            uiSolidTri(ix+12*u, my-0.8f*u, ix+30*u, iy+5*u, ix+31*u, iy+8*u, 0.30f,0.92f,0.58f,0.92f);
+            uiSolidTri(ix+12*u, my-0.8f*u, ix+31*u, iy+8*u, ix+13*u, my+1.4f*u, 0.30f,0.92f,0.58f,0.92f);
+            uiCircle(ix+12*u, my, 3.2f*u, nW>0?0.24f:0.46f, nW>0?0.90f:0.54f, nW>0?0.54f:0.62f, 0.96f);
+            // Bottom action row: PUTUS | WESEL | HAPUS
+            float bw = (d.w - 20*u) / 3.0f;
+            uiRRect(d.x+6*u, ay, bw, 24*u, 4*u, 0.16f,0.28f,0.42f,0.94f);
+            uiText("PUTUS", d.x+6*u+bw*0.5f, ay+12*u, 7.2f*u, 1, true, 1,1,1,1, false);
+            uiRRect(d.x+10*u+bw, ay, bw, 24*u, 4*u, nW>0?0.14f:0.14f, nW>0?0.54f:0.20f, nW>0?0.34f:0.22f, nW>0?0.96f:0.70f);
+            uiText("WESEL", d.x+10*u+bw*1.5f, ay+12*u, 7.2f*u, 1, true, 1,1,1,1, false);
             bool hasSel = (sv.selNode>=0 || sv.selSeg>=0);
-            uiRRect(d.x+6*u, d.y+235*u, d.w-12*u, 24*u, 5*u, hasSel?0.66f:0.16f, hasSel?0.20f:0.18f, hasSel?0.20f:0.22f, hasSel?0.95f:0.68f);
-            uiText("HAPUS PILIHAN", d.x+d.w*0.5f, d.y+247*u, 8.0f*u, 1, true, 1,1,1,1, false);
-        } else if (sv.drawerTab == 1) {
-            uiText("GAYA SPLINE", d.x+8*u, d.y+42*u, 7.4f*u, 0, true, 0.36f,0.88f,1.f,0.94f, false);
+            uiRRect(d.x+14*u+bw*2, ay, bw, 24*u, 4*u, hasSel?0.68f:0.18f, hasSel?0.20f:0.18f, hasSel?0.20f:0.22f, hasSel?0.95f:0.68f);
+            uiText("HAPUS", d.x+14*u+bw*2.5f, ay+12*u, 7.2f*u, 1, true, 1,1,1,1, false);
+        } else if (tab == 1) {
             for (int i = 0; i < 4; ++i) {
-                Rect r = {d.x+6*u, d.y+52*u+i*28*u, d.w-12*u, 24*u}; bool sel = (sv.splineStyle == i);
-                uiRRect(r.x, r.y, r.w, r.h, 5*u, sel?0.12f:0.11f, sel?0.56f:0.15f, sel?0.74f:0.20f, sel?0.96f:0.88f);
-                uiText(svSplineName(i), r.x+8*u, r.y+r.h*0.5f, 8.2f*u, 0, true, 1,1,1,1, false);
+                Rect r = {d.x+10*u, d.y+28*u+i*23*u, d.w-20*u, 20*u}; bool sel = (sv.splineStyle == i);
+                uiRRect(r.x, r.y, r.w, r.h, 4*u, sel?0.12f:0.10f, sel?0.54f:0.14f, sel?0.74f:0.19f, sel?0.95f:0.86f);
+                uiText(svSplineName(i), r.x+8*u, r.y+r.h*0.5f, 7.4f*u, 0, true, 1,1,1,1, false);
             }
-            char p1[32], p2[32]; std::snprintf(p1,sizeof(p1),"Node   : %zu",sv.spNodes.size()); std::snprintf(p2,sizeof(p2),"Segmen : %zu",sv.spSegs.size());
-            uiRRect(d.x+6*u, d.y+172*u, d.w-12*u, 42*u, 6*u, 0.05f, 0.08f, 0.11f, 0.85f);
-            uiText(p1, d.x+14*u, d.y+186*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.95f, false);
-            uiText(p2, d.x+14*u, d.y+201*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.95f, false);
+            char p1[28], p2[28];
+            std::snprintf(p1, sizeof(p1), "Node   : %zu", sv.spNodes.size());
+            std::snprintf(p2, sizeof(p2), "Segmen : %zu", sv.spSegs.size());
+            uiText(p1, d.x+12*u, py+ph*0.33f, 7.4f*u, 0, false, 0.88f,0.93f,0.98f,0.95f, false);
+            uiText(p2, d.x+12*u, py+ph*0.68f, 7.4f*u, 0, false, 0.88f,0.93f,0.98f,0.95f, false);
+            float bw2 = (d.w - 16*u) * 0.5f;
+            uiRRect(d.x+6*u, ay, bw2, 24*u, 4*u, 0.16f,0.28f,0.42f,0.94f);
+            uiText("PUTUS", d.x+6*u+bw2*0.5f, ay+12*u, 7.4f*u, 1, true, 1,1,1,1, false);
             bool hasSp = (sv.spSelNode>=0 || sv.spSelSeg>=0);
-            uiRRect(d.x+6*u, d.y+235*u, d.w-12*u, 24*u, 5*u, hasSp?0.66f:0.16f, hasSp?0.20f:0.18f, hasSp?0.20f:0.22f, hasSp?0.95f:0.68f);
-            uiText("HAPUS PILIHAN", d.x+d.w*0.5f, d.y+247*u, 8.0f*u, 1, true, 1,1,1,1, false);
+            uiRRect(d.x+10*u+bw2, ay, bw2, 24*u, 4*u, hasSp?0.68f:0.18f, hasSp?0.20f:0.18f, hasSp?0.20f:0.22f, hasSp?0.95f:0.68f);
+            uiText("HAPUS", d.x+10*u+bw2*1.5f, ay+12*u, 7.4f*u, 1, true, 1,1,1,1, false);
         } else {
             const auto& mods = trainzGetMods();
-            int pages = std::max(1, ((int)mods.size()+4)/5), pg = std::clamp(sv.modPage, 0, pages-1);
-            char hdr[36]; std::snprintf(hdr, sizeof(hdr), "ARMADA MOD (%zu)", mods.size());
-            uiText(hdr, d.x+8*u, d.y+42*u, 7.2f*u, 0, true, 0.98f,0.76f,0.30f,0.95f, false);
-            for (int j = 0; j < 5; ++j) {
-                int mi = pg*5+j; if (mi >= (int)mods.size()) break;
-                Rect r = {d.x+6*u, d.y+52*u+j*31*u, d.w-12*u, 27*u};
+            int pages = std::max(1, ((int)mods.size()+3)/4), pg = std::clamp(sv.modPage, 0, pages-1);
+            for (int j = 0; j < 4; ++j) {
+                int mi = pg*4+j; if (mi >= (int)mods.size()) break;
+                Rect r = {d.x+10*u, d.y+28*u+j*23*u, d.w-20*u, 20*u};
+                bool sel = (g_app.selectedMod == mi);
                 std::string nm = mods[mi].name; if (nm.size() > 21) nm = nm.substr(0,19)+"..";
-                uiRRect(r.x, r.y, r.w, r.h, 5*u, 0.11f, 0.15f, 0.21f, 0.88f);
-                uiText(nm.c_str(), r.x+6*u, r.y+13*u, 7.4f*u, 0, true, 1,1,1,1, false);
+                uiRRect(r.x, r.y, r.w, r.h, 4*u, sel?0.18f:0.10f, sel?0.48f:0.14f, sel?0.80f:0.19f, 0.92f);
+                uiText(nm.c_str(), r.x+7*u, r.y+r.h*0.5f, 7.2f*u, 0, true, 1,1,1,1, false);
             }
-            uiRRect(d.x+6*u, d.y+210*u, 32*u, 20*u, 4*u, 0.16f, 0.22f, 0.30f, 0.94f);
-            uiRRect(d.x+d.w-38*u, d.y+210*u, 32*u, 20*u, 4*u, 0.16f, 0.22f, 0.30f, 0.94f);
-            uiText("<", d.x+22*u, d.y+220*u, 9.0f*u, 1, true, 1,1,1,1, false);
-            uiText(">", d.x+d.w-22*u, d.y+220*u, 9.0f*u, 1, true, 1,1,1,1, false);
-            uiRRect(d.x+6*u, d.y+236*u, d.w-12*u, 22*u, 5*u, 0.14f, 0.36f, 0.56f, 0.95f);
-            uiText("SCAN MOD", d.x+d.w*0.5f, d.y+247*u, 7.8f*u, 1, true, 1,1,1,1, false);
+            char m1[32], m2[32];
+            std::snprintf(m1, sizeof(m1), "Total Mod : %zu", mods.size());
+            std::snprintf(m2, sizeof(m2), "Halaman   : %d / %d", pg+1, pages);
+            uiText(m1, d.x+12*u, py+ph*0.33f, 7.4f*u, 0, true, 0.98f,0.78f,0.32f,0.96f, false);
+            uiText(m2, d.x+12*u, py+ph*0.68f, 7.2f*u, 0, false, 0.86f,0.92f,0.98f,0.92f, false);
+            uiRRect(d.x+6*u, ay, 30*u, 24*u, 4*u, 0.16f,0.22f,0.30f,0.94f);
+            uiRRect(d.x+40*u, ay, d.w-80*u, 24*u, 4*u, 0.14f,0.38f,0.62f,0.95f);
+            uiRRect(d.x+d.w-36*u, ay, 30*u, 24*u, 4*u, 0.16f,0.22f,0.30f,0.94f);
+            uiText("<", d.x+21*u, ay+12*u, 9.0f*u, 1, true, 1,1,1,1, false);
+            uiText("SCAN MOD", d.x+d.w*0.5f, ay+12*u, 7.4f*u, 1, true, 1,1,1,1, false);
+            uiText(">", d.x+d.w-21*u, ay+12*u, 9.0f*u, 1, true, 1,1,1,1, false);
         }
     }
-    uiRRect(12*u, m.h-28*u, m.w-24*u, 20*u, 6*u, 0.06f, 0.08f, 0.12f, 0.84f);
-    uiText(sv.status, 20*u, m.h-18*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.94f, false);
-    char cBuf[64]; std::snprintf(cBuf, sizeof(cBuf), "N%zu S%zu W%d P%zu | Z %.0fm", sv.nodes.size(), sv.segs.size(), svCountJunctions(sv), sv.spSegs.size(), sv.dist);
-    uiText(cBuf, m.w-20*u, m.h-18*u, 8.0f*u, 2, true, 0.62f,0.84f,1.0f,0.94f, false);
+
+    // Status bar
+    uiRRect(8*u, m.h-26*u, m.w-16*u, 20*u, 5*u, 0.05f, 0.08f, 0.12f, 0.88f);
+    uiRRect(8*u, m.h-26*u, m.w-16*u, 20*u, 5*u, 0.30f, 0.62f, 0.90f, 0.22f, 0.8f*u);
+    uiText(sv.status, 16*u, m.h-16*u, 7.8f*u, 0, false, 0.92f,0.95f,0.99f,0.96f, false);
+    char cBuf[64]; std::snprintf(cBuf, sizeof(cBuf), "N%zu S%zu W%d P%zu | Z %.0fm", sv.nodes.size(), sv.segs.size(), nW, sv.spSegs.size(), sv.dist);
+    uiText(cBuf, m.w-16*u, m.h-16*u, 7.8f*u, 2, true, 0.56f,0.84f,1.0f,0.96f, false);
 }
 
 void drawLoading(const Metrics& m) {
@@ -825,48 +906,84 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
             if (g_camPid0 == -1) {
                 auto& sv = g_app.sv;
                 if (inRect(svTopRect(m,0), x, y)) { g_svUiTouch = true; g_app.screen = SCR_MENU; return; }
-                if (inRect(svTopRect(m,1), x, y)) { g_svUiTouch = true; sv.showGrid = !sv.showGrid; std::snprintf(sv.status, sizeof(sv.status), sv.showGrid?"Grid aktif":"Grid mati"); return; }
-                if (inRect(svTopRect(m,2), x, y)) { g_svUiTouch = true; sv.snapGrid = !sv.snapGrid; std::snprintf(sv.status, sizeof(sv.status), sv.snapGrid?"Snap 5m aktif":"Snap bebas"); return; }
-                if (inRect(svTopRect(m,3), x, y)) { g_svUiTouch = true; sv.camOrbit = !sv.camOrbit; std::snprintf(sv.status, sizeof(sv.status), sv.camOrbit?"Kamera: ORBIT":"Kamera: PAN"); return; }
-                if (inRect(svTopRect(m,4), x, y)) { g_svUiTouch = true; g_app.prevScreen = SCR_SURVEYOR; g_app.screen = SCR_OPTIONS; return; }
-                if (y <= 36*u) { g_svUiTouch = true; return; }
+                if (inRect(svTopRect(m,1), x, y)) { g_svUiTouch = true; std::snprintf(sv.status, sizeof(sv.status), svPopUndo(sv)?"UNDO berhasil":"Tidak ada riwayat UNDO"); return; }
+                if (inRect(svTopRect(m,2), x, y)) { g_svUiTouch = true; std::snprintf(sv.status, sizeof(sv.status), "SAVE di Tahap 1D"); return; }
+                if (inRect(svTopRect(m,3), x, y)) { g_svUiTouch = true; sv.showGrid = !sv.showGrid; std::snprintf(sv.status, sizeof(sv.status), sv.showGrid?"Grid aktif":"Grid mati"); return; }
+                if (inRect(svTopRect(m,4), x, y)) { g_svUiTouch = true; sv.snapGrid = !sv.snapGrid; std::snprintf(sv.status, sizeof(sv.status), sv.snapGrid?"Snap 5m aktif":"Snap bebas"); return; }
+                if (inRect(svTopRect(m,5), x, y)) { g_svUiTouch = true; sv.camOrbit = !sv.camOrbit; std::snprintf(sv.status, sizeof(sv.status), sv.camOrbit?"Kamera: ORBIT":"Kamera: PAN"); return; }
+                if (inRect(svTopRect(m,6), x, y)) { g_svUiTouch = true; sv.camX=0; sv.camZ=0; sv.yaw=0.65f; sv.pitch=0.72f; sv.dist=68.0f; std::snprintf(sv.status, sizeof(sv.status), "Kamera reset ke (0,0)"); return; }
+                if (inRect(svTopRect(m,7), x, y)) { g_svUiTouch = true; g_app.prevScreen = SCR_SURVEYOR; g_app.screen = SCR_OPTIONS; return; }
+                if (y <= 34*u) { g_svUiTouch = true; return; }
                 for (int i = 0; i < 5; ++i) if (inRect(svToolRect(m,i), x, y)) {
                     g_svUiTouch = true; sv.tool = i;
                     if (i == SV_TRACK && sv.drawerOpen) sv.drawerTab = 0;
                     if (i == SV_SCENERY) { sv.drawerOpen = true; sv.drawerTab = 1; }
                     std::snprintf(sv.status, sizeof(sv.status), "Tool %s aktif", svToolName(i)); return;
                 }
-                if (inRect(svActRect(m,0), x, y)) { g_svUiTouch = true; sv.camX=0; sv.camZ=0; sv.yaw=0.65f; sv.pitch=0.72f; sv.dist=68.0f; std::snprintf(sv.status, sizeof(sv.status), "Kamera reset ke (0,0)"); return; }
-                if (inRect(svActRect(m,1), x, y)) { g_svUiTouch = true; std::snprintf(sv.status, sizeof(sv.status), svPopUndo(sv)?"UNDO berhasil":"Tidak ada riwayat UNDO"); return; }
-                if (inRect(svActRect(m,2), x, y)) { g_svUiTouch = true; std::snprintf(sv.status, sizeof(sv.status), "SAVE di Tahap 1D"); return; }
-                if (inRect(svActRect(m,3), x, y)) { g_svUiTouch = true; sv.selNode=-1; sv.selSeg=-1; std::snprintf(sv.status, sizeof(sv.status), "Rantai dilepas"); return; }
-                if (inRect(svActRect(m,4), x, y)) { g_svUiTouch = true; sv.drawerOpen=!sv.drawerOpen; std::snprintf(sv.status, sizeof(sv.status), sv.drawerOpen?"Panel dibuka":"Panel ditutup"); return; }
+                if (inRect(svWeselBtnRect(m), x, y)) {
+                    g_svUiTouch = true; int nb = -1; int wid = svCycleNearestSwitch(sv, nb);
+                    if (wid >= 0) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> ke #%d", wid, nb);
+                    else std::snprintf(sv.status, sizeof(sv.status), "Belum ada wesel (sambungkan rel dulu)");
+                    return;
+                }
+                if (inRect(svPutusBtnRect(m), x, y)) {
+                    g_svUiTouch = true; sv.selNode=sv.selSeg=sv.spSelNode=sv.spSelSeg=-1;
+                    std::snprintf(sv.status, sizeof(sv.status), "Rantai dilepas"); return;
+                }
+                for (int t = 0; t < 4; ++t) if (inRect(svSideTabRect(m,t), x, y)) {
+                    g_svUiTouch = true;
+                    if (t == 3) sv.drawerOpen = !sv.drawerOpen;
+                    else if (sv.drawerOpen && sv.drawerTab == t) sv.drawerOpen = false;
+                    else { sv.drawerOpen = true; sv.drawerTab = t; }
+                    return;
+                }
                 if (sv.drawerOpen) {
                     Rect d = svDrawerRect(m);
                     if (inRect(d, x, y)) {
                         g_svUiTouch = true;
-                        for (int t = 0; t < 3; ++t) if (inRect(svDrawerTabRect(m,t), x, y)) { sv.drawerTab = t; return; }
+                        if (inRect({d.x+d.w-24*u, d.y+2*u, 22*u, 18*u}, x, y)) { sv.drawerOpen = false; return; }
+                        float ay = d.y + d.h - 30*u;
                         if (sv.drawerTab == 0) {
-                            for (int i = 0; i < 3; ++i) if (inRect({d.x+6*u, d.y+52*u+i*28*u, d.w-12*u, 24*u}, x, y)) { sv.trackStyle = i; std::snprintf(sv.status, sizeof(sv.status), "Gaya rel: %s", svStyleName(i)); return; }
-                            if (inRect({d.x+6*u, d.y+206*u, d.w-12*u, 24*u}, x, y)) { sv.selNode=-1; sv.selSeg=-1; std::snprintf(sv.status, sizeof(sv.status), "Rantai dilepas"); return; }
-                            if (inRect({d.x+6*u, d.y+235*u, d.w-12*u, 24*u}, x, y)) {
+                            for (int i = 0; i < 3; ++i) if (inRect({d.x+10*u, d.y+29*u+i*31*u, d.w-20*u, 27*u}, x, y)) {
+                                sv.trackStyle = i; std::snprintf(sv.status, sizeof(sv.status), "Gaya rel: %s", svStyleName(i)); return;
+                            }
+                            float bw = (d.w - 20*u) / 3.0f;
+                            if (inRect({d.x+6*u, ay, bw, 24*u}, x, y)) { sv.selNode=sv.selSeg=-1; std::snprintf(sv.status, sizeof(sv.status), "Rantai dilepas"); return; }
+                            if (inRect({d.x+10*u+bw, ay, bw, 24*u}, x, y)) {
+                                int nb=-1, wid=svCycleNearestSwitch(sv, nb);
+                                if (wid>=0) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> ke #%d", wid, nb);
+                                else std::snprintf(sv.status, sizeof(sv.status), "Belum ada wesel");
+                                return;
+                            }
+                            if (inRect({d.x+14*u+bw*2, ay, bw, 24*u}, x, y)) {
                                 if (sv.selNode>=0) { int id=sv.selNode; svPushUndo(sv); svDeleteNode(sv,id); std::snprintf(sv.status, sizeof(sv.status), "Node #%d dihapus", id); }
                                 else if (sv.selSeg>=0) { int si=sv.selSeg; svPushUndo(sv); svDeleteSegIdx(sv,si); std::snprintf(sv.status, sizeof(sv.status), "Segmen dihapus"); }
                                 return;
                             }
                         } else if (sv.drawerTab == 1) {
-                            for (int i = 0; i < 4; ++i) if (inRect({d.x+6*u, d.y+52*u+i*28*u, d.w-12*u, 24*u}, x, y)) { sv.splineStyle=i; sv.tool=SV_SCENERY; std::snprintf(sv.status,sizeof(sv.status),"Spline: %s",svSplineName(i)); return; }
-                            if (inRect({d.x+6*u, d.y+235*u, d.w-12*u, 24*u}, x, y)) {
+                            for (int i = 0; i < 4; ++i) if (inRect({d.x+10*u, d.y+28*u+i*23*u, d.w-20*u, 20*u}, x, y)) {
+                                sv.splineStyle=i; sv.tool=SV_SCENERY; std::snprintf(sv.status, sizeof(sv.status), "Spline: %s", svSplineName(i)); return;
+                            }
+                            float bw2 = (d.w - 16*u) * 0.5f;
+                            if (inRect({d.x+6*u, ay, bw2, 24*u}, x, y)) { sv.spSelNode=sv.spSelSeg=-1; std::snprintf(sv.status, sizeof(sv.status), "Rantai spline dilepas"); return; }
+                            if (inRect({d.x+10*u+bw2, ay, bw2, 24*u}, x, y)) {
                                 if (sv.spSelNode>=0){svPushUndo(sv);svDelN(sv.spNodes,sv.spSegs,sv.spSelNode);sv.spSelNode=-1;sv.dirty=true;std::snprintf(sv.status,sizeof(sv.status),"Node spline dihapus");}
                                 else if (sv.spSelSeg>=0){svPushUndo(sv);sv.spSegs.erase(sv.spSegs.begin()+sv.spSelSeg);sv.spSelSeg=-1;sv.dirty=true;std::snprintf(sv.status,sizeof(sv.status),"Segmen spline dihapus");}
                                 return;
                             }
-                        } else if (sv.drawerTab == 2) {
+                        } else {
                             const auto& mods = trainzGetMods();
-                            int pages = std::max(1, ((int)mods.size()+4)/5);
-                            if (inRect({d.x+6*u, d.y+210*u, 32*u, 20*u}, x, y)) { sv.modPage=(sv.modPage+pages-1)%pages; return; }
-                            if (inRect({d.x+d.w-38*u, d.y+210*u, 32*u, 20*u}, x, y)) { sv.modPage=(sv.modPage+1)%pages; return; }
-                            if (inRect({d.x+6*u, d.y+236*u, d.w-12*u, 22*u}, x, y)) { trainzScanAll(); sv.modPage=0; std::snprintf(sv.status, sizeof(sv.status), "Scan: %zu mod", trainzGetMods().size()); return; }
+                            int pages = std::max(1, ((int)mods.size()+3)/4), pg = std::clamp(sv.modPage, 0, pages-1);
+                            for (int j = 0; j < 4; ++j) {
+                                int mi = pg*4+j; if (mi >= (int)mods.size()) break;
+                                if (inRect({d.x+10*u, d.y+28*u+j*23*u, d.w-20*u, 20*u}, x, y)) {
+                                    g_app.selectedMod = mi; trainzRequestLoad(mi);
+                                    std::snprintf(sv.status, sizeof(sv.status), "Mod: %s", mods[mi].name.c_str()); return;
+                                }
+                            }
+                            if (inRect({d.x+6*u, ay, 30*u, 24*u}, x, y)) { sv.modPage=(sv.modPage+pages-1)%pages; return; }
+                            if (inRect({d.x+d.w-36*u, ay, 30*u, 24*u}, x, y)) { sv.modPage=(sv.modPage+1)%pages; return; }
+                            if (inRect({d.x+40*u, ay, d.w-80*u, 24*u}, x, y)) { trainzScanAll(); sv.modPage=0; std::snprintf(sv.status, sizeof(sv.status), "Scan: %zu mod", trainzGetMods().size()); return; }
                         }
                         return;
                     }

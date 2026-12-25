@@ -184,6 +184,64 @@ inline int svToggleSwitch(SurveyorState& sv,int id){
     auto br=svGetBr(sv,id); int n=(int)br.size(); if(n<3) return -1;
     int k=(svGetSw(sv,id)+1)%n; svSetSw(sv,id,k); sv.dirty=true; return br[k].nb;
 }
+inline bool svAutoJunctionize(SurveyorState& sv, int nodeId, float tol = 2.0f) {
+    int ni = svNFind(sv.nodes, nodeId);
+    if (ni < 0 || svNDeg(sv.segs, nodeId) <= 0) return false;
+    float px = sv.nodes[ni].x, pz = sv.nodes[ni].z;
+    int bestSeg = -1; float bestD = tol, bestX = px, bestZ = pz;
+    for (size_t i = 0; i < sv.segs.size(); ++i) {
+        const SvSeg& sg = sv.segs[i];
+        if (sg.a == nodeId || sg.b == nodeId) continue;
+        int ia = svNFind(sv.nodes, sg.a), ib = svNFind(sv.nodes, sg.b);
+        if (ia < 0 || ib < 0) continue;
+        float ax = sv.nodes[ia].x, az = sv.nodes[ia].z;
+        float bx = sv.nodes[ib].x, bz = sv.nodes[ib].z;
+        if (std::hypot(px-ax, pz-az) < 2.0f || std::hypot(px-bx, pz-bz) < 2.0f) continue;
+        float x0=0, z0=0, fx=0, fz=1, cl=0;
+        if (!svEvalG(sv.nodes, sv.segs, sg, 0.0f, x0, z0, fx, fz, cl)) continue;
+        for (int k = 1; k <= 16; ++k) {
+            float x1=0, z1=0;
+            svEvalG(sv.nodes, sv.segs, sg, k / 16.0f, x1, z1, fx, fz, cl);
+            float sx = x1-x0, sz = z1-z0, sl2 = sx*sx + sz*sz;
+            float u = sl2 > 1e-5f ? std::clamp(((px-x0)*sx+(pz-z0)*sz)/sl2, 0.f, 1.f) : 0.f;
+            float cx = x0 + sx*u, cz = z0 + sz*u, d = std::hypot(px-cx, pz-cz);
+            if (d <= bestD && std::hypot(cx-ax, cz-az) >= 1.6f && std::hypot(cx-bx, cz-bz) >= 1.6f) {
+                bestD = d; bestSeg = (int)i; bestX = cx; bestZ = cz;
+            }
+            x0 = x1; z0 = z1;
+        }
+    }
+    if (bestSeg < 0) return false;
+    SvSeg old = sv.segs[bestSeg];
+    ni = svNFind(sv.nodes, nodeId);
+    if (ni >= 0) { sv.nodes[ni].x = bestX; sv.nodes[ni].z = bestZ; }
+    sv.segs.erase(sv.segs.begin() + bestSeg);
+    if (old.a != nodeId && !svNSegEx(sv.segs, old.a, nodeId)) sv.segs.push_back({old.a, nodeId, old.style});
+    if (old.b != nodeId && !svNSegEx(sv.segs, nodeId, old.b)) sv.segs.push_back({nodeId, old.b, old.style});
+    sv.selSeg = -1; sv.dirty = true;
+    return true;
+}
+inline int svCycleNearestSwitch(SurveyorState& sv, int& nbOut) {
+    nbOut = -1; int target = -1;
+    if (sv.selNode >= 0 && svNDeg(sv.segs, sv.selNode) >= 3) {
+        target = sv.selNode;
+    } else {
+        float rx = sv.hasCursor ? sv.cursorX : sv.camX;
+        float rz = sv.hasCursor ? sv.cursorZ : sv.camZ;
+        float best = 1e9f;
+        for (const auto& n : sv.nodes) if (svNDeg(sv.segs, n.id) >= 3) {
+            float d = std::hypot(n.x - rx, n.z - rz);
+            if (d < best) { best = d; target = n.id; }
+        }
+    }
+    if (target < 0) return -1;
+    svPushUndo(sv); sv.selNode = target; sv.selSeg = -1;
+    int ni = svNFind(sv.nodes, target);
+    if (ni >= 0) { sv.cursorX = sv.nodes[ni].x; sv.cursorZ = sv.nodes[ni].z; sv.hasCursor = true; }
+    nbOut = svToggleSwitch(sv, target);
+    return target;
+}
+
 struct Settings {
 int aaMode = 1;      // 0=OFF, 1=FXAA, 2=MSAA 4X
 int shadowQ = 3;     // 0=OFF, 1=512, 2=1024, 3=2048
