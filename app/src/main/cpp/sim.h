@@ -65,12 +65,33 @@ r.m[12] = -vDot(s, eye); r.m[13] = -vDot(u, eye); r.m[14] = vDot(f, eye);
 return r;
 }
 enum ScreenMode {
-SCR_MENU = 0,
-SCR_ROUTES = 1,
-SCR_RAILYARD = 2,
-SCR_OPTIONS = 3,
-SCR_DRIVE = 4,
-SCR_LOADING = 5
+    SCR_MENU = 0,
+    SCR_ROUTES = 1,
+    SCR_RAILYARD = 2,
+    SCR_OPTIONS = 3,
+    SCR_DRIVE = 4,
+    SCR_LOADING = 5,
+    SCR_SURVEYOR = 6
+};
+enum SurveyorTool {
+    SV_SELECT = 0,
+    SV_TRACK = 1,
+    SV_JUNCTION = 2,
+    SV_SCENERY = 3,
+    SV_DELETE = 4
+};
+struct SurveyorState {
+    int tool = SV_SELECT;
+    float camX = 0.0f, camZ = 0.0f;
+    float yaw = 0.65f, pitch = 0.72f, dist = 68.0f;
+    float cursorX = 0.0f, cursorZ = 0.0f;
+    bool hasCursor = false;
+    bool camOrbit = false;
+    bool showGrid = true;
+    bool snapGrid = true;
+    bool dirty = false;
+    int selNode = -1, selSeg = -1;
+    char status[96] = "Mode Surveyor siap - Geser tanah / Tap cursor";
 };
 struct Settings {
 int aaMode = 1;      // 0=OFF, 1=FXAA, 2=MSAA 4X
@@ -125,6 +146,7 @@ float distMeters = 0.0f, speedMps = 0.0f;
 float mrPsi = 136.0f, eqPsi = 90.0f, tpPsi = 90.0f, bcPsi = 0.0f, loadVal = 0.0f;
 bool compOn = false;
 int pressBtn = -1;
+    SurveyorState sv;
 };
 extern AppState g_app;
 GLuint compileShader(GLenum type, const char* src);

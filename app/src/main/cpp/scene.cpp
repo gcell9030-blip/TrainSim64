@@ -111,11 +111,25 @@ void main() {
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 H = normalize(L + V);
     vec3 albedo = toLin(uBaseColor);
-    if (uPattern == 1) {
+    if (uPattern == 1 || uPattern == 4) {
         float n1 = hash21(floor(vWorldPos.xz * 0.35));
         float n2 = hash21(floor(vWorldPos.xz * 2.2));
         float smoothMix = sin(vWorldPos.x * 0.15) * cos(vWorldPos.z * 0.12) * 0.08;
-        albedo *= mix(0.80, 1.18, n1 * 0.45 + n2 * 0.35 + 0.20) + smoothMix;
+        albedo *= mix(0.82, 1.16, n1 * 0.45 + n2 * 0.35 + 0.20) + smoothMix;
+        if (uPattern == 4) {
+            vec2 p10 = vWorldPos.xz / 10.0;
+            vec2 g10 = abs(fract(p10 - 0.5) - 0.5) / max(fwidth(p10), vec2(0.0001));
+            float l10 = 1.0 - min(min(g10.x, g10.y), 1.0);
+            vec2 p50 = vWorldPos.xz / 50.0;
+            vec2 g50 = abs(fract(p50 - 0.5) - 0.5) / max(fwidth(p50), vec2(0.0001));
+            float l50 = 1.0 - min(min(g50.x, g50.y), 1.0);
+            vec2 axW = abs(vWorldPos.xz) / max(fwidth(vWorldPos.xz) * 1.6, vec2(0.0001));
+            float fade = 1.0 - smoothstep(95.0, 340.0, length(vWorldPos.xz - uCamPos.xz));
+            albedo = mix(albedo, vec3(0.16, 0.24, 0.16), l10 * 0.40 * fade);
+            albedo = mix(albedo, vec3(0.50, 0.62, 0.45), l50 * 0.60 * fade);
+            albedo = mix(albedo, vec3(0.88, 0.22, 0.20), (1.0 - clamp(axW.y, 0.0, 1.0)) * 0.72 * fade);
+            albedo = mix(albedo, vec3(0.22, 0.50, 0.92), (1.0 - clamp(axW.x, 0.0, 1.0)) * 0.72 * fade);
+        }
     } else if (uPattern == 2) {
         albedo *= mix(0.72, 1.20, hash21(floor(vWorldPos.xz * 14.0)));
     }
@@ -384,6 +398,43 @@ int poles = hi ? 6 : 4;
     if (g_app.selectedMod < 0) drawTrain(mp, tz, 0.0f, g_app.selectedTrain);
 }
 
+void drawSurveyorWorld() {
+    const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
+    const auto& sv = g_app.sv;
+    float gx = std::floor(sv.camX / 50.0f) * 50.0f;
+    float gz = std::floor(sv.camZ / 50.0f) * 50.0f;
+    dBox(true, gx, -0.05f, gz, 800.0f, 0.10f, 800.0f,
+         rt.groundCol[0], rt.groundCol[1], rt.groundCol[2], 0.04f, sv.showGrid ? 4 : 1);
+
+    // Rel referensi skala 1067 mm di sumbu Z (-60 m .. +60 m)
+    dBox(true, 0.0f, 0.08f, 0.0f, 4.4f, 0.16f, 120.0f, 0.37f, 0.33f, 0.29f, 0.05f, 2);
+    for (int i = -30; i <= 30; ++i)
+        dBox(true, 0.0f, 0.19f, i * 2.0f, 2.30f, 0.09f, 0.24f, 0.44f, 0.42f, 0.40f, 0.10f);
+    dBox(true, -0.5335f, 0.30f, 0.0f, 0.09f, 0.13f, 120.0f, 0.58f, 0.60f, 0.64f, 0.78f);
+    dBox(true,  0.5335f, 0.30f, 0.0f, 0.09f, 0.13f, 120.0f, 0.58f, 0.60f, 0.64f, 0.78f);
+
+    // Penanda titik pusat dunia (0, 0)
+    drawMesh(true, g_cyl, matBox(0.0f, 1.8f, 0.0f, 0.20f, 3.6f, 0.20f), 0.90f, 0.92f, 0.96f, 0.4f);
+    drawMesh(true, g_sphere, matBox(0.0f, 3.7f, 0.0f, 0.70f, 0.70f, 0.70f), 0.95f, 0.72f, 0.20f, 0.8f, 0, 1.6f);
+
+    // Marker cursor Surveyor sesuai alat aktif
+    if (sv.hasCursor) {
+        static const float kTC[5][3] = {
+            {0.30f, 0.72f, 1.00f}, // PILIH
+            {0.98f, 0.80f, 0.24f}, // REL
+            {0.26f, 0.90f, 0.56f}, // WESEL
+            {0.28f, 0.84f, 0.96f}, // OBJEK
+            {0.96f, 0.28f, 0.26f}, // HAPUS
+        };
+        int ti = std::clamp(sv.tool, 0, 4);
+        float r = kTC[ti][0], g = kTC[ti][1], b = kTC[ti][2];
+        dBox(true, sv.cursorX, 0.06f, sv.cursorZ, 2.2f, 0.08f, 0.30f, r, g, b, 0.5f, 0, 1.8f);
+        dBox(true, sv.cursorX, 0.06f, sv.cursorZ, 0.30f, 0.08f, 2.2f, r, g, b, 0.5f, 0, 1.8f);
+        drawMesh(true, g_cyl, matBox(sv.cursorX, 1.4f, sv.cursorZ, 0.16f, 2.8f, 0.16f), r, g, b, 0.5f, 0, 1.2f);
+        drawMesh(true, g_sphere, matBox(sv.cursorX, 2.9f, sv.cursorZ, 0.65f, 0.65f, 0.65f), r, g, b, 0.8f, 0, 2.2f);
+    }
+}
+
 void ensureShadow(int sq) {
     int sz = (sq == 0) ? 0 : (sq == 1 ? 512 : (sq == 2 ? 1024 : 2048));
     if (sz == g_curShadowSize) return;
@@ -508,11 +559,12 @@ void sceneInit() {
 }
 void sceneRenderFrame(float dt) {
     bool studio = (g_app.screen == SCR_RAILYARD);
+    bool surveyor = (g_app.screen == SCR_SURVEYOR || (g_app.screen == SCR_OPTIONS && g_app.prevScreen == SCR_SURVEYOR));
     float scale = (g_app.cfg.renderScale == 0) ? 0.75f : 1.0f;
     int rw = std::max(1, static_cast<int>(g_app.width * scale));
     int rh = std::max(1, static_cast<int>(g_app.height * scale));
     ensureShadow(g_app.cfg.shadowQ);
-    ensureSceneFbos(rw, rh, g_app.cfg.aaMode);
+    ensureSceneFbos(rw, rh, surveyor ? 0 : g_app.cfg.aaMode);
 
     float tz = studio ? 0.0f : -g_app.distMeters;
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
@@ -522,7 +574,7 @@ void sceneRenderFrame(float dt) {
     Vec3 lPos = {lTarget.x + sunDir.x * 48.0f, lTarget.y + sunDir.y * 48.0f, lTarget.z + sunDir.z * 48.0f};
     Mat4 lightSpace = matMul(matOrtho(-28.0f, 28.0f, -24.0f, 24.0f, 2.0f, 120.0f), matLookAt(lPos, lTarget, {0,1,0}));
 
-    if (g_app.cfg.shadowQ > 0 && g_curShadowSize > 0) {
+    if (!surveyor && g_app.cfg.shadowQ > 0 && g_curShadowSize > 0) {
         glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFbo); glViewport(0, 0, g_curShadowSize, g_curShadowSize);
         glClear(GL_DEPTH_BUFFER_BIT); glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
         glUseProgram(g_shadowProg); glUniformMatrix4fv(uShLS, 1, GL_FALSE, lightSpace.m);
@@ -544,6 +596,14 @@ void sceneRenderFrame(float dt) {
         Vec3 fwd = vNorm(vSub(base, eye)), rgt = vNorm(vCross(fwd, {0,1,0}));
         target = {base.x - rgt.x * 2.5f, base.y, base.z - rgt.z * 2.5f};
         camPos = {eye.x - rgt.x * 2.5f, eye.y, eye.z - rgt.z * 2.5f};
+    } else if (surveyor) {
+        const auto& sv = g_app.sv;
+        target = {sv.camX, 0.2f, sv.camZ};
+        camPos = {
+            target.x + sv.dist * std::cos(sv.pitch) * std::sin(sv.yaw),
+            target.y + sv.dist * std::sin(sv.pitch),
+            target.z + sv.dist * std::cos(sv.pitch) * std::cos(sv.yaw)
+        };
     } else if (!driveView) {
         g_app.menuAngle += dt * 0.14f;
         Vec3 base = {0.0f, 2.2f, tz};
@@ -576,7 +636,7 @@ void sceneRenderFrame(float dt) {
     }
     Vec3 camFwd = vNorm(vSub(target, camPos)), camRight = vNorm(vCross(camFwd, {0,1,0})), camUp = vCross(camRight, camFwd);
     float fovRad = ((g_app.camMode==1&&driveView)?65.0f:48.0f) * (3.14159265f / 180.0f), aspect = static_cast<float>(g_app.width) / static_cast<float>(g_app.height);
-    Mat4 vp = matMul(matPerspective(fovRad, aspect, 0.2f, 380.0f), matLookAt(camPos, target, {0,1,0}));
+    Mat4 vp = matMul(matPerspective(fovRad, aspect, 0.2f, surveyor ? 650.0f : 380.0f), matLookAt(camPos, target, {0,1,0}));
 
     if (!studio) {
         glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glUseProgram(g_skyProg);
@@ -587,16 +647,18 @@ void sceneRenderFrame(float dt) {
         glBindVertexArray(g_skyVao); glDrawArrays(GL_TRIANGLES, 0, 3);
         glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
     }
-    float fogD = ((g_app.cfg.fogDist == 0) ? 0.0050f : ((g_app.cfg.fogDist == 2) ? 0.0012f : 0.0024f)) * rt.fogMul;
+    float fogD = surveyor ? 0.0014f : (((g_app.cfg.fogDist == 0) ? 0.0050f : ((g_app.cfg.fogDist == 2) ? 0.0012f : 0.0024f)) * rt.fogMul);
     glUseProgram(g_mainProg); glUniformMatrix4fv(uVP, 1, GL_FALSE, vp.m); glUniformMatrix4fv(uLS, 1, GL_FALSE, lightSpace.m);
     glUniform3f(uSun, sunDir.x, sunDir.y, sunDir.z); glUniform3f(uCam, camPos.x, camPos.y, camPos.z);
-    glUniform1f(uFogD, fogD); glUniform1i(uShMode, g_app.cfg.shadowQ); glUniform1i(uStudio, studio ? 1 : 0);
+    glUniform1f(uFogD, fogD); glUniform1i(uShMode, surveyor ? 0 : g_app.cfg.shadowQ); glUniform1i(uStudio, studio ? 1 : 0);
     glUniform3f(uSunCol, rt.sunCol[0], rt.sunCol[1], rt.sunCol[2]); glUniform3f(uFogCol, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
-    bool hlFwd=(g_app.leverVal[0]!=0); glUniform1i(uHLOn,(!studio&&g_app.headlightOn)?1:0); glUniform3f(uHLPos,0.0f,2.85f,tz+(hlFwd?-6.2f:6.2f)); glUniform3f(uHLDir,0.0f,-0.08f,hlFwd?-1.0f:1.0f);
+    bool hlFwd=(g_app.leverVal[0]!=0); glUniform1i(uHLOn,(!studio&&!surveyor&&g_app.headlightOn)?1:0); glUniform3f(uHLPos,0.0f,2.85f,tz+(hlFwd?-6.2f:6.2f)); glUniform3f(uHLDir,0.0f,-0.08f,hlFwd?-1.0f:1.0f);
     if (studio) {
         dBox(true, 0, -0.02f, 0, 80.0f, 0.04f, 80.0f, 1, 1, 1, 0.0f, 3);
         { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
+    } else if (surveyor) {
+        drawSurveyorWorld();
     } else { drawWorld(true, tz); if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz); }
 
     if (g_msaaActive) {
@@ -608,7 +670,7 @@ void sceneRenderFrame(float dt) {
     glUseProgram(g_postProg);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_sceneTex); glUniform1i(uPostTex, 0);
     glUniform2f(uPostInv, 1.0f / static_cast<float>(rw), 1.0f / static_cast<float>(rh));
-    glUniform1i(uPostFxaa, (g_app.cfg.aaMode == 1 || (g_app.cfg.aaMode == 2 && !g_msaaActive)) ? 1 : 0);
+    glUniform1i(uPostFxaa, (!surveyor && (g_app.cfg.aaMode == 1 || (g_app.cfg.aaMode == 2 && !g_msaaActive))) ? 1 : 0);
     glBindVertexArray(g_postVao); glDrawArrays(GL_TRIANGLES, 0, 3);
     glEnable(GL_CULL_FACE); glEnable(GL_DEPTH_TEST); glBindVertexArray(0);
 }

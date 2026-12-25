@@ -124,7 +124,7 @@ JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeRender(JNIEnv* env
         }
     }
     uiDraw();
-    if (g_app.cfg.fpsCap == 0) {
+    if (g_app.cfg.fpsCap == 0 || g_app.screen == SCR_SURVEYOR) {
         auto elapsed = std::chrono::steady_clock::now() - now;
         auto target = std::chrono::milliseconds(33);
         if (elapsed < target) std::this_thread::sleep_for(target - elapsed);
