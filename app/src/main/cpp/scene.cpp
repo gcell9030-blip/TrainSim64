@@ -51,12 +51,12 @@ void main() {
     vec3 dir = normalize(uCamForward + vNdc.x * uAspect * uTanHalfFov * uCamRight + vNdc.y * uTanHalfFov * uCamUp);
     float h = clamp(dir.y, 0.0, 1.0);
     vec3 sky = mix(toLin(uSkyHor), toLin(uSkyZen), pow(max(h,0.0001), 0.46));
-    sky += toLin(uSkyHor) * exp(-max(h,0.0) * 7.5) * 0.42;
+    sky += toLin(uSkyHor) * exp(-max(h,0.0) * 9.0) * 0.16;
     float sd = max(dot(dir, normalize(uSunDir)), 0.0001);
     float _s = max(sd, 0.0001);
-    sky += vec3(2.4,1.9,1.35)*pow(_s,420.0)*3.0
-         + vec3(1.25,0.92,0.58)*pow(_s,36.0)*0.62
-         + vec3(0.95,0.72,0.48)*pow(_s,5.5)*0.30;
+    sky += vec3(1.9,1.65,1.25)*pow(_s,480.0)*2.2
+         + vec3(1.1,0.88,0.60)*pow(_s,40.0)*0.24
+         + vec3(0.9,0.74,0.52)*pow(_s,7.0)*0.09;
     fragColor = vec4(pow(max(aces(sky), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
 }
 )";
@@ -165,12 +165,12 @@ void main() {
         vec3 _nn=vec3(0.0,1.0,0.0),_sc=toLin(uSunCol),_hc=toLin(uFogCol);
         float _fr=pow(max(1.0-max(dot(_nn,_vd),0.0),0.0001),4.0);
         float _nh=max(dot(_nn,normalize(_sd+_vd)),0.0001);
-        float _g1=pow(_nh,96.0)*0.95+pow(_nh,14.0)*0.14;
+        float _g1=pow(_nh,110.0)*0.65+pow(_nh,18.0)*0.08;
         float _sh=smoothstep(0.03,0.35,dot(col,vec3(0.3,0.59,0.11)))*0.32+0.08;
         vec3 _sr=mix(_hc,_hc*vec3(0.62,0.8,1.25),max(_nn.y,0.0));
-        col+=_sr*_fr*_sh+_sc*_g1*(_sh+0.15);
+        col+=_sr*_fr*_sh*0.75+_sc*_g1*(_sh+0.10);
         float _ms=pow(max(dot(-_vd,_sd),0.0001),5.0);
-        vec3 _fc=mix(_hc,_sc*1.18,_ms*0.62);
+        vec3 _fc=mix(_hc,_sc,_ms*0.26);
         float fog = clamp(1.0 - exp(-length(uCamPos - vWorldPos) * uFogDensity), 0.0, 1.0);
         col=mix(col,_fc,fog);
     }
@@ -188,29 +188,45 @@ void main() {
 )";
 const char* kPostFS = R"(#version 300 es
 precision highp float;
-in vec2 vUv;out vec4 fragColor;
-uniform sampler2D uSceneTex;uniform vec2 uGrSun;uniform float uGrVis;uniform vec3 uGrCol;
-vec3 l2(vec3 c){return c*c;} vec3 g2(vec3 c){return sqrt(clamp(c,0.0,1.0));}
-void main(){
-vec3 b=l2(texture(uSceneTex,vUv).rgb);
-vec2 tx=1.0/max(vec2(textureSize(uSceneTex,0)),vec2(1.0));
-float ign=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(0.0671,0.0058))));
-vec2 dv=uGrSun-vUv;float dl=length(dv);
-vec2 dr=(dl>0.001?dv/dl:vec2(0.0))*min(dl,1.15)*(0.88/12.0);
-vec2 q=vUv+dr*ign;vec3 ry=vec3(0.0);float wt=1.0;
-if(uGrVis>0.01){for(int i=0;i<12;++i){vec3 sc=texture(uSceneTex,clamp(q,0.002,0.998)).rgb;
-ry+=l2(sc)*smoothstep(0.68,0.95,dot(sc,vec3(0.3,0.59,0.11)))*wt;q+=dr;wt*=0.87;}
-ry*=(uGrVis/5.4);}
-vec2 o1=tx*2.8,o2=tx*7.0;
-vec3 bs=(texture(uSceneTex,clamp(vUv+o1,0.002,0.998)).rgb+texture(uSceneTex,clamp(vUv-o1,0.002,0.998)).rgb
-+texture(uSceneTex,clamp(vUv+vec2(o1.x,-o1.y),0.002,0.998)).rgb+texture(uSceneTex,clamp(vUv+vec2(-o1.x,o1.y),0.002,0.998)).rgb
-+texture(uSceneTex,clamp(vUv+o2,0.002,0.998)).rgb+texture(uSceneTex,clamp(vUv-o2,0.002,0.998)).rgb)*0.1667;
-vec3 bl=l2(bs)*smoothstep(0.56,0.95,dot(bs,vec3(0.3,0.59,0.11)))*0.58;
-float hl=pow(max(1.0-dl*0.85,0.0001),4.0)*uGrVis*0.16;
-vec3 c=max(b+ry*uGrCol+bl+uGrCol*hl,vec3(0.0));
-c=mix(c,c*c*(3.0-2.0*c),0.22);
-c=mix(c*vec3(0.93,0.97,1.06),c*vec3(1.06,1.0,0.91),smoothstep(0.18,0.78,dot(c,vec3(0.3,0.59,0.11))));
-vec2 e=vUv-0.5;c*=1.0-dot(e,e)*0.36;fragColor=vec4(g2(c),1.0);}
+in vec2 vUv; out vec4 fragColor;
+uniform sampler2D uSceneTex;
+uniform vec2 uGrSun; uniform float uGrVis; uniform vec3 uGrCol;
+void main() {
+  vec3 b = clamp(texture(uSceneTex, vUv).rgb, 0.0, 1.0);
+  vec2 tx = 1.0 / max(vec2(textureSize(uSceneTex, 0)), vec2(1.0));
+  vec3 bLin = b * b;
+  vec2 g = vec2(0.0671, 0.0058);
+  float ign = fract(52.98 * fract(dot(gl_FragCoord.xy, g)));
+  vec2 dv = uGrSun - vUv; float dl = length(dv);
+  vec2 dir = (dl > 0.001) ? (dv / dl) : vec2(0.0);
+  vec2 dr = dir * min(dl, 0.72) * (0.75 / 12.0);
+  vec2 q = vUv + dr * ign; vec3 ry = vec3(0.0); float wt = 1.0;
+  if (uGrVis > 0.02) {
+    for (int i = 0; i < 12; ++i) {
+      vec3 sc = clamp(texture(uSceneTex, clamp(q,0.002,0.998)).rgb,0.0,1.0);
+      float lm = dot(sc, vec3(0.299, 0.587, 0.114));
+      ry += (sc * sc) * smoothstep(0.84, 0.99, lm) * wt;
+      q += dr; wt *= 0.86;
+    }
+    ry *= (uGrVis * clamp(1.0 - dl * 0.95, 0.0, 1.0) * 0.065);
+  }
+  vec2 o = tx * 3.0;
+  vec3 bs = (texture(uSceneTex, clamp(vUv + o, 0.002, 0.998)).rgb
+    + texture(uSceneTex, clamp(vUv - o, 0.002, 0.998)).rgb
+    + texture(uSceneTex, clamp(vUv + vec2(o.x,-o.y),0.002,0.998)).rgb
+    + texture(uSceneTex, clamp(vUv + vec2(-o.x,o.y),0.002,0.998)).rgb)*0.25;
+  bs = clamp(bs, 0.0, 1.0);
+  float blm = smoothstep(0.82, 0.99, dot(bs, vec3(0.299,0.587,0.114)));
+  vec3 bl = (bs * bs) * blm * 0.18;
+  vec3 scN = clamp(uGrCol, 0.0, 1.2);
+  float hB = clamp(1.0 - dl * 1.15, 0.0001, 1.0);
+  float hl = pow(hB, 6.0) * uGrVis * 0.09;
+  vec3 c = max(bLin + ry * scN + bl + scN * hl, vec3(0.0));
+  c = c / (vec3(1.0) + max(c - vec3(0.75), vec3(0.0)) * 0.85);
+  vec2 e = vUv - 0.5;
+  c = clamp(c * (1.0 - dot(e, e) * 0.20), 0.0, 1.0);
+  fragColor = vec4(sqrt(c), 1.0);
+}
 )";
 
 void pushV(std::vector<float>& v, float x, float y, float z, float nx, float ny, float nz) {
