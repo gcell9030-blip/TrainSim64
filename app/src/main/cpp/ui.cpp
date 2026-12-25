@@ -344,6 +344,8 @@ void drawOptions(const Metrics& m) {
     uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 11.2f*u, 1, true, 1, 1, 1, 1);
 }
 
+extern int drvAheadSwitch(float* outDist);
+extern int drvToggleAheadSwitch(int* outNb);
 void drawDriveHud(const Metrics& m) {
     float u = m.u;
     uiGradV(0, 0, m.w, 38*u, 0.02f, 0.03f, 0.06f, 0.52f, 0.0f);
@@ -364,6 +366,12 @@ void drawDriveHud(const Metrics& m) {
     uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.8f, 0.86f, 0.94f, 0.35f, 1.0f*u);
     uiText("OPT", ob.x + ob.w*0.5f, ob.y + ob.h*0.5f, 9.8f*u, 1, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
     uiText(topBuf, 144*u, 20*u, 10.5f*u, 0, true, 0.95f, 0.97f, 1.0f, 0.95f);
+    { float swD=0; int swId=drvAheadSwitch(&swD); if (swId>=0) {
+        char wbBuf[32]; std::snprintf(wbBuf, sizeof(wbBuf), "WESEL #%d · %.0fm", swId, swD);
+        Rect wb={m.w-196*u,8*u,110*u,24*u};
+        uiRRect(wb.x,wb.y,wb.w,wb.h,6*u,0.10f,0.34f,0.22f,0.92f);
+        uiRRect(wb.x,wb.y,wb.w,wb.h,6*u,0.28f,0.96f,0.58f,0.85f,1.0f*u);
+        uiText(wbBuf,wb.x+wb.w*0.5f,wb.y+wb.h*0.5f,9.2f*u,1,true,0.94f,1.0f,0.96f,1,false); } }
     static const char* kTpN[5] = {"AUTO","PAGI","SIANG","SORE","MALAM"};
     int tp = std::clamp(g_app.cfg.timePreset, 0, 4);
     if (tp == 0) std::snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d", g_app.clockH.load(), g_app.clockM.load());
@@ -877,6 +885,24 @@ void drawSurveyor(const Metrics& m) {
             }
         }
     }
+    if (sv.selObj < 0 && sv.selNode >= 0) {
+        int ni = svNFind(sv.nodes, sv.selNode);
+        if (ni >= 0) {
+            const auto& nd = sv.nodes[ni];
+            float bw = 188*u, bh = 24*u, bx = (m.w - bw)*0.5f, by = m.h - 56*u;
+            char nbBuf[48]; std::snprintf(nbBuf, sizeof(nbBuf), "Node #%d  Y: %.1fm", nd.id, nd.y);
+            uiRRect(bx, by-13*u, bw, 12*u, 4*u, 0.05f, 0.08f, 0.12f, 0.80f);
+            uiText(nbBuf, m.w*0.5f, by-7*u, 6.8f*u, 1, true, 0.98f,0.88f,0.44f,0.96f, false);
+            uiRRect(bx, by, bw, bh, 5*u, 0.06f, 0.09f, 0.14f, 0.92f);
+            uiRRect(bx, by, bw, bh, 5*u, 0.92f, 0.72f, 0.22f, 0.65f, 1.0f*u);
+            static const char* kNL[4] = {"Y-","Y+","0.0m","HPS"};
+            for (int i = 0; i < 4; ++i) {
+                float rx = bx + 6*u + i*45*u;
+                uiRRect(rx, by+3*u, 41*u, 18*u, 4*u, i==3?0.68f:(i==2?0.26f:0.18f), i==3?0.20f:(i==2?0.34f:0.30f), i==3?0.20f:(i==2?0.24f:0.46f), 0.95f);
+                uiText(kNL[i], rx+20.5f*u, by+12*u, 6.8f*u, 1, true, 1,1,1,1, false);
+            }
+        }
+    }
     // Status bar
     uiRRect(8*u, m.h-26*u, m.w-16*u, 20*u, 5*u, 0.05f, 0.08f, 0.12f, 0.88f);
     uiRRect(8*u, m.h-26*u, m.w-16*u, 20*u, 5*u, 0.30f, 0.62f, 0.90f, 0.22f, 0.8f*u);
@@ -1149,6 +1175,23 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                         return;
                     }
                 }
+                if (sv.selObj < 0 && sv.selNode >= 0) {
+                    float bw = 188*u, bh = 24*u, bx = (m.w - bw)*0.5f, by = m.h - 56*u;
+                    if (inRect({bx, by, bw, bh}, x, y)) {
+                        g_svUiTouch = true; int ni = svNFind(sv.nodes, sv.selNode);
+                        if (ni >= 0) for (int i = 0; i < 4; ++i) if (inRect({bx+6*u+i*45*u, by+3*u, 41*u, 18*u}, x, y)) {
+                            svPushUndo(sv);
+                            if (i == 3) { int id = sv.selNode; svDeleteNode(sv, id); std::snprintf(sv.status, sizeof(sv.status), "Node #%d dihapus", id); return; }
+                            auto& nd = sv.nodes[ni];
+                            if (i == 0) nd.y = std::max(-10.0f, nd.y - 0.5f);
+                            else if (i == 1) nd.y = std::min(30.0f, nd.y + 0.5f);
+                            else nd.y = 0.0f;
+                            sv.dirty = true; std::snprintf(sv.status, sizeof(sv.status), "Node #%d Y: %.1fm", nd.id, nd.y);
+                            return;
+                        }
+                        return;
+                    }
+                }
                 if (inRect(svJoyRect(m), x, y)) { g_camPadPid = pid; g_svUiTouch = true; svJoyUpdate(m, x, y); return; }
                 for (int bi = 0; bi < 6; ++bi) if (inRect(svCamBtnRect(m, bi), x, y)) { g_camBtnPid = pid; g_camBtnIdx = bi; g_svUiTouch = true; return; }
                 if (y >= m.h - 32*u) { g_svUiTouch = true; return; }
@@ -1189,6 +1232,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         } else {
             if (inRect({12*u, 8*u, 64*u, 24*u}, x, y)) { g_app.screen = SCR_MENU; return; }
             if (inRect({82*u, 8*u, 52*u, 24*u}, x, y)) { g_app.prevScreen = SCR_DRIVE; g_app.screen = SCR_OPTIONS; return; }
+            { float swD=0; if (drvAheadSwitch(&swD)>=0 && inRect({m.w-196*u,8*u,110*u,24*u},x,y)) { int nb=-1; drvToggleAheadSwitch(&nb); return; } }
             if (inRect({m.w - 78*u, 8*u, 66*u, 24*u}, x, y)) { g_app.cfg.timePreset = (g_app.cfg.timePreset + 1) % 5; g_app.cfgDirty = true; return; }
             if (std::abs(y - m.iconY) <= 15*u) for (int i = 0; i < 5; ++i) if (std::abs(x - slotCx(m, i)) <= m.slotW*0.46f) {
                 if (i == 0) g_app.headlightOn = !g_app.headlightOn;
