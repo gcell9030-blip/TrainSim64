@@ -1,5 +1,6 @@
 #include "sim.h"
 #include "sv_io.h"
+#include "sv_track.h"
 #include <unordered_map>
 #include "trainz_mod.h"
 #include <vector>
@@ -514,46 +515,50 @@ void drawSvSplines(bool hiSel) {
     }
 }
 
+static void drawSvTracksOnly(const SurveyorState& sv, float cx, float cz, float slStep, bool showSel) {
+    for (size_t si=0; si<sv.segs.size(); ++si) {
+        const auto& sg = sv.segs[si]; int ia=svNFind(sv.nodes,sg.a), ib=svNFind(sv.nodes,sg.b); if(ia<0||ib<0) continue;
+        const auto& na=sv.nodes[ia]; const auto& nb=sv.nodes[ib]; float clen=std::hypot(nb.x-na.x, nb.z-na.z);
+        if (std::hypot((na.x+nb.x)*0.5f-cx, (na.z+nb.z)*0.5f-cz) > clen*0.6f+460.f) continue;
+        bool sel = showSel && ((int)si==sv.selSeg); int steps = std::clamp((int)std::ceil(clen/2.2f), 4, 28);
+        float sR=sg.style==0?0.34f:0.44f, sG=sg.style==0?0.24f:0.42f, sB=sg.style==0?0.16f:0.40f;
+        float rR=sel?1.f:0.58f, rG=sel?0.72f:0.60f, rB=sel?0.18f:0.64f, rE=sel?1.4f:0.f;
+        float bR=sel?0.56f:0.37f, bG=sel?0.44f:0.33f, bB=sel?0.24f:0.29f;
+        float x0=0,z0=0,fx=0,fz=1,cl=0; if(!svEvalG(sv.nodes,sv.segs,sg,0,x0,z0,fx,fz,cl)) continue;
+        float y0=na.y, accSl=0.f, accLaa=12.f;
+        for (int k=1; k<=steps; ++k) {
+            float t=k/(float)steps, x1=0,z1=0,fx1=0,fz1=1; svEvalG(sv.nodes,sv.segs,sg,t,x1,z1,fx1,fz1,cl);
+            float y1=na.y+(nb.y-na.y)*t, my=(y0+y1)*0.5f;
+            float dx=x1-x0, dz=z1-z0, L=std::hypot(dx,dz);
+            if (L > 0.05f) {
+                float sx=dx/L, sz=dz/L, mx=(x0+x1)*0.5f, mz=(z0+z1)*0.5f, yo=(k&1)*0.004f;
+                drawMesh(true,g_cube,matSegBox(mx,0.080f+my+yo,mz,sx,sz,4.1f,0.16f,L+0.65f),bR,bG,bB,0.05f,2,sel?0.25f:0.f);
+                drawMesh(true,g_cube,matSegBox(mx-sz*0.5335f,0.30f+my,mz+sx*0.5335f,sx,sz,0.095f,0.13f,L+0.24f),rR,rG,rB,0.78f,0,rE);
+                drawMesh(true,g_cube,matSegBox(mx+sz*0.5335f,0.30f+my,mz-sx*0.5335f,sx,sz,0.095f,0.13f,L+0.24f),rR,rG,rB,0.78f,0,rE);
+                if (sg.style==2) { drawMesh(true,g_cube,matSegBox(mx,5.4f+my,mz,sx,sz,0.05f,0.05f,L+0.20f),0.16f,0.16f,0.18f,0.6f);
+                    for (accLaa+=L; accLaa>=24.f; accLaa-=24.f) { float u=std::clamp(1.f-(accLaa-24.f)/L,0.f,1.f),px=x0+dx*u,pz=z0+dz*u,uy=y0+(y1-y0)*u;
+                        drawMesh(true,g_cyl,matSegBox(px-sz*2.85f,3.2f+uy,pz+sx*2.85f,sx,sz,0.24f,6.4f,0.24f),0.44f,0.46f,0.49f,0.35f);
+                        drawMesh(true,g_cyl,matSegBox(px+sz*2.85f,3.2f+uy,pz-sx*2.85f,sx,sz,0.24f,6.4f,0.24f),0.44f,0.46f,0.49f,0.35f);
+                        drawMesh(true,g_cube,matSegBox(px,6.f+uy,pz,sx,sz,6.f,0.20f,0.20f),0.44f,0.46f,0.49f,0.35f); } }
+                if (std::hypot(mx-cx,mz-cz)<165.f) { for (accSl+=L; accSl>=slStep; accSl-=slStep) {
+                    float u=std::clamp(1.f-(accSl-slStep)/L,0.f,1.f),uy=y0+(y1-y0)*u; drawMesh(true,g_cube,matSegBox(x0+dx*u,0.19f+uy,z0+dz*u,sx,sz,2.30f,0.09f,0.24f),sR,sG,sB,0.10f); } }
+            } x0=x1; z0=z1; y0=y1;
+        }
+    }
+}
 void drawSurveyorWorld() {
     svEnsureStarter(g_app.sv); const auto& sv = g_app.sv;
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     float gx = std::floor(sv.camX/50.f)*50.f, gz = std::floor(sv.camZ/50.f)*50.f;
     dBox(true, gx, -0.05f, gz, 800.f, 0.10f, 800.f, rt.groundCol[0], rt.groundCol[1], rt.groundCol[2], 0.04f, sv.showGrid?4:1);
     float slStep = sv.dist>165.f?3.8f:(sv.dist>95.f?2.4f:1.55f);
-    for (size_t si=0; si<sv.segs.size(); ++si) {
-        const auto& sg = sv.segs[si]; int ia=svNFind(sv.nodes,sg.a), ib=svNFind(sv.nodes,sg.b); if(ia<0||ib<0) continue;
-        const auto& na=sv.nodes[ia]; const auto& nb=sv.nodes[ib]; float clen=std::hypot(nb.x-na.x, nb.z-na.z);
-        if (std::hypot((na.x+nb.x)*0.5f-sv.camX, (na.z+nb.z)*0.5f-sv.camZ) > clen*0.6f+460.f) continue;
-        bool sel = ((int)si==sv.selSeg); int steps = std::clamp((int)std::ceil(clen/2.2f), 4, 28);
-        float sR=sg.style==0?0.34f:0.44f, sG=sg.style==0?0.24f:0.42f, sB=sg.style==0?0.16f:0.40f;
-        float rR=sel?1.f:0.58f, rG=sel?0.72f:0.60f, rB=sel?0.18f:0.64f, rE=sel?1.4f:0.f;
-        float bR=sel?0.56f:0.37f, bG=sel?0.44f:0.33f, bB=sel?0.24f:0.29f;
-        float x0=0,z0=0,fx=0,fz=1,cl=0; if(!svEvalG(sv.nodes,sv.segs,sg,0,x0,z0,fx,fz,cl)) continue;
-        float accSl=0.f, accLaa=12.f;
-        for (int k=1; k<=steps; ++k) {
-            float x1=0,z1=0,fx1=0,fz1=1; svEvalG(sv.nodes,sv.segs,sg,k/(float)steps,x1,z1,fx1,fz1,cl);
-            float dx=x1-x0, dz=z1-z0, L=std::hypot(dx,dz);
-            if (L > 0.05f) {
-                float sx=dx/L, sz=dz/L, mx=(x0+x1)*0.5f, mz=(z0+z1)*0.5f, yo=(k&1)*0.004f;
-                drawMesh(true,g_cube,matSegBox(mx,0.080f+yo,mz,sx,sz,4.1f,0.16f,L+0.65f),bR,bG,bB,0.05f,2,sel?0.25f:0.f);
-                drawMesh(true,g_cube,matSegBox(mx-sz*0.5335f,0.30f,mz+sx*0.5335f,sx,sz,0.095f,0.13f,L+0.24f),rR,rG,rB,0.78f,0,rE);
-                drawMesh(true,g_cube,matSegBox(mx+sz*0.5335f,0.30f,mz-sx*0.5335f,sx,sz,0.095f,0.13f,L+0.24f),rR,rG,rB,0.78f,0,rE);
-                if (sg.style==2) { drawMesh(true,g_cube,matSegBox(mx,5.4f,mz,sx,sz,0.05f,0.05f,L+0.20f),0.16f,0.16f,0.18f,0.6f);
-                    for (accLaa+=L; accLaa>=24.f; accLaa-=24.f) { float u=std::clamp(1.f-(accLaa-24.f)/L,0.f,1.f),px=x0+dx*u,pz=z0+dz*u;
-                        drawMesh(true,g_cyl,matSegBox(px-sz*2.85f,3.2f,pz+sx*2.85f,sx,sz,0.24f,6.4f,0.24f),0.44f,0.46f,0.49f,0.35f);
-                        drawMesh(true,g_cyl,matSegBox(px+sz*2.85f,3.2f,pz-sx*2.85f,sx,sz,0.24f,6.4f,0.24f),0.44f,0.46f,0.49f,0.35f);
-                        drawMesh(true,g_cube,matSegBox(px,6.f,pz,sx,sz,6.f,0.20f,0.20f),0.44f,0.46f,0.49f,0.35f); } }
-                if (std::hypot(mx-sv.camX,mz-sv.camZ)<165.f) { for (accSl+=L; accSl>=slStep; accSl-=slStep) {
-                    float u=std::clamp(1.f-(accSl-slStep)/L,0.f,1.f); drawMesh(true,g_cube,matSegBox(x0+dx*u,0.19f,z0+dz*u,sx,sz,2.30f,0.09f,0.24f),sR,sG,sB,0.10f); } }
-            } x0=x1; z0=z1;
-        }
-    }
+    drawSvTracksOnly(sv, sv.camX, sv.camZ, slStep, true);
     drawSvSplines(true);
     float rb = std::clamp(sv.dist * 0.017f, 0.75f, 2.3f);
     for (const auto& n : sv.nodes) { if (std::hypot(n.x-sv.camX,n.z-sv.camZ)>460.f) continue;
         bool sel=(n.id==sv.selNode), jnc=(svNDeg(sv.segs,n.id)>=3); float r=sel?1.f:(jnc?0.24f:0.96f),g=sel?0.80f:(jnc?0.94f:0.98f),b=sel?0.18f:(jnc?0.56f:1.f),em=sel?2.f:(jnc?1.4f:0.9f),rad=rb*(sel?1.24f:(jnc?1.12f:1.f));
-        drawMesh(true,g_ring,matBox(n.x,0.42f,n.z,rad,1.f,rad),r,g,b,0.5f,0,em);
-        if (sel) { drawMesh(true,g_cyl,matBox(n.x,1.5f,n.z,0.16f,2.4f,0.16f),r,g,b,0.5f,0,1.4f); drawMesh(true,g_sphere,matBox(n.x,2.9f,n.z,0.55f,0.55f,0.55f),r,g,b,0.8f,0,2.2f); }
+        drawMesh(true,g_ring,matBox(n.x,n.y+0.42f,n.z,rad,1.f,rad),r,g,b,0.5f,0,em);
+        if (sel) { drawMesh(true,g_cyl,matBox(n.x,n.y+1.5f,n.z,0.16f,2.4f,0.16f),r,g,b,0.5f,0,1.4f); drawMesh(true,g_sphere,matBox(n.x,n.y+2.9f,n.z,0.55f,0.55f,0.55f),r,g,b,0.8f,0,2.2f); }
         if (jnc) { int segI=-1, nbId=-1;
             if (svActiveSwitch(sv,n.id,segI,nbId)) {
                 const auto& sgt=sv.segs[segI]; int ia=svNFind(sv.nodes,sgt.a), ib=svNFind(sv.nodes,sgt.b);
@@ -562,10 +567,10 @@ void drawSurveyorWorld() {
                     float ax=n.x,az=n.z,fx=0,fz=1,cl=0; svEvalG(sv.nodes,sv.segs,sgt,tt,ax,az,fx,fz,cl);
                     float dx=ax-n.x,dz=az-n.z,L=std::hypot(dx,dz);
                     if (L>0.1f) { float sx=dx/L,sz=dz/L,mx=(n.x+ax)*0.5f,mz=(n.z+az)*0.5f; int odd=svGetSw(sv,n.id)&1;
-                        drawMesh(true,g_cube,matSegBox(mx,0.52f,mz,sx,sz,0.34f,0.14f,L),0.18f,1.f,0.48f,0.4f,0,2.2f);
-                        drawMesh(true,g_sphere,matBox(ax,0.68f,az,0.42f,0.42f,0.42f),1.f,0.92f,0.18f,0.6f,0,2.4f);
-                        drawMesh(true,g_cyl,matBox(n.x-sz*2.6f,0.85f,n.z+sx*2.6f,0.12f,1.7f,0.12f),0.32f,0.34f,0.38f,0.4f);
-                        drawMesh(true,g_cube,matBox(n.x-sz*2.6f,1.75f,n.z+sx*2.6f,0.54f,0.54f,0.54f),odd?1.f:0.18f,odd?0.72f:1.f,0.18f,0.5f,0,2.1f);
+                        drawMesh(true,g_cube,matSegBox(mx,n.y+0.52f,mz,sx,sz,0.34f,0.14f,L),0.18f,1.f,0.48f,0.4f,0,2.2f);
+                        drawMesh(true,g_sphere,matBox(ax,n.y+0.68f,az,0.42f,0.42f,0.42f),1.f,0.92f,0.18f,0.6f,0,2.4f);
+                        drawMesh(true,g_cyl,matBox(n.x-sz*2.6f,n.y+0.85f,n.z+sx*2.6f,0.12f,1.7f,0.12f),0.32f,0.34f,0.38f,0.4f);
+                        drawMesh(true,g_cube,matBox(n.x-sz*2.6f,n.y+1.75f,n.z+sx*2.6f,0.54f,0.54f,0.54f),odd?1.f:0.18f,odd?0.72f:1.f,0.18f,0.5f,0,2.1f);
                     } } } } }
     for (const auto& n : sv.spNodes) { if (std::hypot(n.x-sv.camX,n.z-sv.camZ)>460.f) continue;
         bool sel=(n.id==sv.spSelNode); float rad=rb*(sel?1.0f:0.78f);
@@ -664,10 +669,41 @@ float routeSpeedLimit(float distM) {
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     return (c < 600.0f) ? rt.lim0 : ((c < 1000.0f) ? rt.lim1 : rt.lim2);
 }
+static SvTrackPos g_drvTrack;
+static int g_drvRoute = -1;
+static size_t g_drvSegCnt = 0;
+static void drvSyncTrack() {
+    int rIdx = std::clamp(g_app.selectedRoute, 0, kRouteCount - 1);
+    svEnsureRouteLoaded(g_app.sv, rIdx);
+    if (g_app.sv.segs.empty()) { g_drvTrack = SvTrackPos{}; g_drvRoute = rIdx; g_drvSegCnt = 0; return; }
+    if (!g_drvTrack.valid || g_drvRoute != rIdx || g_drvSegCnt != g_app.sv.segs.size() || g_drvTrack.segIdx >= (int)g_app.sv.segs.size()) {
+        g_drvRoute = rIdx; g_drvSegCnt = g_app.sv.segs.size();
+        svTrackInit(g_app.sv, g_drvTrack, 0.0f, 0.0f);
+    }
+}
+static bool drvCarPoseFn(float zOff, TrainzPose& out) {
+    if (!g_drvTrack.valid || g_app.sv.segs.empty()) return false;
+    SvTrackPos tp = g_drvTrack;
+    if (std::fabs(zOff) > 0.01f) svTrackAdvance(g_app.sv, tp, -zOff);
+    out = {tp.x, tp.y, tp.z, tp.fx, tp.fz};
+    return true;
+}
+int drvAheadSwitch(float* outDist) {
+    if (!g_drvTrack.valid || g_app.sv.segs.empty()) return -1;
+    float d = 0.0f; int nid = svNextSwitchAhead(g_app.sv, g_drvTrack, 120.0f, d);
+    if (outDist) *outDist = d;
+    return nid;
+}
+int drvToggleAheadSwitch(int* outNb) {
+    float d = 0.0f; int nid = drvAheadSwitch(&d); if (nid < 0) return -1;
+    int nb = svToggleSwitch(g_app.sv, nid); if (outNb) *outNb = nb;
+    return nid;
+}
 void resetTrainState() {
     g_app.leverVal[0] = 2; g_app.leverVal[1] = 0; g_app.leverVal[2] = 0; g_app.leverVal[3] = 0; g_app.leverVal[4] = 0;
     g_app.distMeters = 0.0f; g_app.speedMps = 0.0f;
     g_app.mrPsi = 136.0f; g_app.eqPsi = 90.0f; g_app.tpPsi = 90.0f; g_app.bcPsi = 0.0f; g_app.loadVal = 0.0f;
+    g_drvRoute = -1; g_drvTrack = SvTrackPos{}; drvSyncTrack();
 }
 void stepPhysics(float dt) {
     if (g_app.hornFlash > 0.0f) g_app.hornFlash = std::max(0.0f, g_app.hornFlash - dt);
@@ -700,12 +736,15 @@ void stepPhysics(float dt) {
     }
     g_app.speedMps = std::clamp(g_app.speedMps, -16.7f, maxMps);
     g_app.distMeters += g_app.speedMps * dt;
+    drvSyncTrack();
+    if (g_drvTrack.valid) { svTrackAdvance(g_app.sv, g_drvTrack, g_app.speedMps * dt); if (g_drvTrack.hitEnd) g_app.speedMps = 0.0f; }
     g_app.loadVal = (dyn > 0) ? dyn * 65.0f : ((rev != 0 && thr > 0) ? thr * 100.0f * std::clamp(1.0f - absV / 32.0f, 0.35f, 1.0f) : 0.0f);
 }
 static GLint uHLOn=-1, uHLPos=-1, uHLDir=-1;
 void sceneInit() {
     glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glCullFace(GL_BACK);
     buildMeshes(); glGenVertexArrays(1, &g_skyVao); glGenVertexArrays(1, &g_postVao);
+    trainzSetCarPoseFn(drvCarPoseFn);
     g_shadowProg = linkProgram(kShVS, kShFS); uShLS = glGetUniformLocation(g_shadowProg, "uLightSpace"); uShModel = glGetUniformLocation(g_shadowProg, "uModel");
     g_skyProg = linkProgram(kSkyVS, kSkyFS); uSkySun = glGetUniformLocation(g_skyProg, "uSunDir");
     uSkyFwd = glGetUniformLocation(g_skyProg, "uCamForward"); uSkyRight = glGetUniformLocation(g_skyProg, "uCamRight");
@@ -733,6 +772,12 @@ void sceneRenderFrame(float dt) {
     float tz = studio ? 0.0f : -g_app.distMeters;
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     bool driveView = (g_app.screen == SCR_DRIVE || g_app.screen == SCR_LOADING || (g_app.screen == SCR_OPTIONS && g_app.prevScreen == SCR_DRIVE));
+    if (driveView) drvSyncTrack();
+    bool drvOnSv = driveView && !surveyor && !studio && (g_app.selectedMod >= 0) && g_drvTrack.valid && !g_app.sv.segs.empty();
+    float pX = drvOnSv ? g_drvTrack.x : 0.0f, pY = drvOnSv ? g_drvTrack.y : 0.0f, pZ = drvOnSv ? g_drvTrack.z : tz;
+    float pFx = drvOnSv ? g_drvTrack.fx : 0.0f, pFz = drvOnSv ? g_drvTrack.fz : -1.0f;
+    float pRx = -pFz, pRz = pFx, pBx = -pFx, pBz = -pFz, pYaw = std::atan2(pFx, -pFz);
+    trainzSetPose(drvOnSv, pX, pY, pZ, pFx, pFz);
     Vec3 sunDir = studio ? vNorm({0.55f, 0.80f, 0.45f}) : vNorm({rt.sunDir[0], rt.sunDir[1], rt.sunDir[2]});
     float sCol[3] = {rt.sunCol[0], rt.sunCol[1], rt.sunCol[2]};
     float sHor[3] = {rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]};
@@ -766,7 +811,7 @@ void sceneRenderFrame(float dt) {
         sHor[0]=L(a.hr_,b.hr_); sHor[1]=L(a.hg,b.hg); sHor[2]=L(a.hb,b.hb);
         sZen[0]=L(a.zr,b.zr); sZen[1]=L(a.zg,b.zg); sZen[2]=L(a.zb,b.zb);
     }
-    Vec3 lTarget = {0.0f, 1.0f, tz};
+    Vec3 lTarget = {pX, pY + 1.0f, pZ};
     Vec3 lPos = {lTarget.x + sunDir.x * 48.0f, lTarget.y + sunDir.y * 48.0f, lTarget.z + sunDir.z * 48.0f};
     Mat4 lightSpace = matMul(matOrtho(-28.0f, 28.0f, -24.0f, 24.0f, 2.0f, 120.0f), matLookAt(lPos, lTarget, {0,1,0}));
 
@@ -774,7 +819,7 @@ void sceneRenderFrame(float dt) {
         glBindFramebuffer(GL_FRAMEBUFFER, g_shadowFbo); glViewport(0, 0, g_curShadowSize, g_curShadowSize);
         glClear(GL_DEPTH_BUFFER_BIT); glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
         glUseProgram(g_shadowProg); glUniformMatrix4fv(uShLS, 1, GL_FALSE, lightSpace.m);
-        if (studio) { if (g_app.selectedMod >= 0) trainzDrawShadow(uShLS, glGetUniformLocation(g_shadowProg, "uModel"), lightSpace.m, -0.38f, 0.0f); else drawTrain(false, 0.0f, -0.38f, g_app.selectedTrain); } else { drawWorld(false, tz); if (g_app.selectedMod >= 0) trainzDrawShadow(uShLS, glGetUniformLocation(g_shadowProg, "uModel"), lightSpace.m, 0.0f, tz); }
+        if (studio) { if (g_app.selectedMod >= 0) trainzDrawShadow(uShLS, glGetUniformLocation(g_shadowProg, "uModel"), lightSpace.m, -0.38f, 0.0f); else drawTrain(false, 0.0f, -0.38f, g_app.selectedTrain); } else { if (!drvOnSv) drawWorld(false, tz); if (g_app.selectedMod >= 0) trainzDrawShadow(uShLS, glGetUniformLocation(g_shadowProg, "uModel"), lightSpace.m, 0.0f, tz); }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
 
@@ -812,24 +857,24 @@ void sceneRenderFrame(float dt) {
     } else if (g_app.camMode == 1) {
         float cp[3], cy = 0.0f, cpt = 0.0f;
         if (g_app.selectedMod >= 0 && trainzGetCabCam(cp, cy, cpt)) {
-            camPos = {cp[0], cp[1], cp[2] + tz};
-            float yw = cy + g_app.cabYaw;
+            camPos = {pX + pRx*cp[0] + pBx*cp[2], pY + cp[1], pZ + pRz*cp[0] + pBz*cp[2]};
+            float yw = pYaw + cy + g_app.cabYaw;
             float pt = std::clamp(cpt + g_app.cabPitch, -1.48f, 1.48f);
             target = {camPos.x + std::sin(yw) * std::cos(pt) * 40.0f,
                       camPos.y + std::sin(pt) * 40.0f,
                       camPos.z - std::cos(yw) * std::cos(pt) * 40.0f};
         } else {
-            camPos = {0.0f, 2.95f, tz - 8.65f};
-            float yw=g_app.cabYaw, pt=std::clamp(g_app.cabPitch,-1.48f,1.48f);
+            camPos = {pX + pFx*8.65f, pY + 2.95f, pZ + pFz*8.65f};
+            float yw=pYaw+g_app.cabYaw, pt=std::clamp(g_app.cabPitch,-1.48f,1.48f);
             target = {camPos.x + std::sin(yw)*std::cos(pt)*40.0f, camPos.y + std::sin(pt)*40.0f, camPos.z - std::cos(yw)*std::cos(pt)*40.0f};
         }
     } else if (g_app.camMode == 2) {
-        target = {0.0f, 2.2f, tz}; camPos = {10.5f, 2.2f, tz - 22.0f};
+        target = {pX, pY + 2.2f, pZ}; camPos = {pX + pRx*10.5f + pFx*22.0f, pY + 2.2f, pZ + pRz*10.5f + pFz*22.0f};
     } else {
-        target = {0.0f, 2.3f, tz};
-        camPos = {target.x + g_app.dist * std::cos(g_app.pitch) * std::sin(g_app.yaw),
+        target = {pX, pY + 2.3f, pZ}; float oy = pYaw + g_app.yaw;
+        camPos = {target.x + g_app.dist * std::cos(g_app.pitch) * std::sin(oy),
                   target.y + g_app.dist * std::sin(g_app.pitch),
-                  target.z + g_app.dist * std::cos(g_app.pitch) * std::cos(g_app.yaw)};
+                  target.z + g_app.dist * std::cos(g_app.pitch) * std::cos(oy)};
     }
     Vec3 camFwd = vNorm(vSub(target, camPos)), camRight = vNorm(vCross(camFwd, {0,1,0})), camUp = vCross(camRight, camFwd);
     float fovRad = ((g_app.camMode==1&&driveView)?65.0f:48.0f) * (3.14159265f / 180.0f), aspect = static_cast<float>(g_app.width) / static_cast<float>(g_app.height);
@@ -852,7 +897,7 @@ void sceneRenderFrame(float dt) {
     glUniform1f(uFogD, fogD); glUniform1i(uShMode, surveyor ? 0 : g_app.cfg.shadowQ); glUniform1i(uStudio, studio ? 1 : 0);
     glUniform3f(uSunCol, sCol[0], sCol[1], sCol[2]); glUniform3f(uFogCol, sHor[0], sHor[1], sHor[2]);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
-    bool hlFwd=(g_app.leverVal[0]!=0); glUniform1i(uHLOn,(!studio&&!surveyor&&g_app.headlightOn)?1:0); glUniform3f(uHLPos,0.0f,2.85f,tz+(hlFwd?-6.2f:6.2f)); glUniform3f(uHLDir,0.0f,-0.08f,hlFwd?-1.0f:1.0f);
+    bool hlFwd=(g_app.leverVal[0]!=0); float hs=hlFwd?1.0f:-1.0f; glUniform1i(uHLOn,(!studio&&!surveyor&&g_app.headlightOn)?1:0); glUniform3f(uHLPos,pX+pFx*6.2f*hs,pY+2.85f,pZ+pFz*6.2f*hs); glUniform3f(uHLDir,pFx*hs,-0.08f,pFz*hs);
     auto drawSvObjs = [&](bool hiSel) {
         svEnsureRouteLoaded(g_app.sv, std::clamp(g_app.selectedRoute, 0, kRouteCount - 1));
         if (g_app.sv.objs.empty()) return;
@@ -891,7 +936,18 @@ void sceneRenderFrame(float dt) {
                 sCol, sHor, fogD, g_app.cfg.shadowQ, false, 0.0f, 0.0f);
         drawSvObjs(true);
     } else {
-        drawWorld(true, tz);
+        if (drvOnSv) {
+            float gx = std::floor(pX/50.f)*50.f, gz = std::floor(pZ/50.f)*50.f;
+            dBox(true, gx, -0.05f, gz, 900.f, 0.10f, 900.f, rt.groundCol[0], rt.groundCol[1], rt.groundCol[2], 0.04f, 1);
+            drawSvTracksOnly(g_app.sv, pX, pZ, (g_app.cfg.detail == 1) ? 1.55f : 2.6f, false);
+            for (const auto& n : g_app.sv.nodes) {
+                if (svNDeg(g_app.sv.segs, n.id) < 3 || std::hypot(n.x-pX, n.z-pZ) > 260.f) continue;
+                int sI=-1, nB=-1; if (!svActiveSwitch(g_app.sv, n.id, sI, nB)) continue;
+                int odd = svGetSw(g_app.sv, n.id) & 1;
+                drawMesh(true, g_cyl, matBox(n.x+2.4f, n.y+0.85f, n.z, 0.12f, 1.7f, 0.12f), 0.32f, 0.34f, 0.38f, 0.4f);
+                drawMesh(true, g_cube, matBox(n.x+2.4f, n.y+1.75f, n.z, 0.54f, 0.54f, 0.54f), odd?1.f:0.18f, odd?0.72f:1.f, 0.18f, 0.5f, 0, 2.1f);
+            }
+        } else { drawWorld(true, tz); }
         if (g_app.selectedMod >= 0)
             trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
                 sCol, sHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz);
