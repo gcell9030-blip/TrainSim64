@@ -858,6 +858,25 @@ void drawSurveyor(const Metrics& m) {
         }
     }
 
+    if (sv.selObj >= 0) {
+        int oi = svOFind(sv.objs, sv.selObj);
+        if (oi >= 0) {
+            const auto& ob = sv.objs[oi];
+            float bw = 260*u, bh = 24*u, bx = (m.w - bw)*0.5f, by = m.h - 56*u;
+            int dg = ((int)std::round(ob.yaw*180.0f/3.14159265f)%360+360)%360;
+            char obBuf[64]; std::snprintf(obBuf, sizeof(obBuf), "#%d  Y:%.1fm  S:%.2fx  R:%d deg", ob.id, ob.y, ob.scale, dg);
+            uiRRect(bx, by-13*u, bw, 12*u, 4*u, 0.05f, 0.08f, 0.12f, 0.80f);
+            uiText(obBuf, m.w*0.5f, by-7*u, 6.8f*u, 1, true, 0.90f,0.78f,1.0f,0.96f, false);
+            uiRRect(bx, by, bw, bh, 5*u, 0.06f, 0.09f, 0.14f, 0.92f);
+            uiRRect(bx, by, bw, bh, 5*u, 0.62f, 0.32f, 0.84f, 0.60f, 1.0f*u);
+            static const char* kL[6] = {"Y-","Y+","S-","S+","R+45","HPS"};
+            for (int i = 0; i < 6; ++i) {
+                float rx = bx + 6*u + i*42*u;
+                uiRRect(rx, by+3*u, 38*u, 18*u, 4*u, i==5?0.68f:(i==4?0.44f:0.18f), i==5?0.20f:(i==4?0.24f:0.28f), i==5?0.20f:(i==4?0.66f:0.42f), 0.95f);
+                uiText(kL[i], rx+19*u, by+12*u, 6.8f*u, 1, true, 1,1,1,1, false);
+            }
+        }
+    }
     // Status bar
     uiRRect(8*u, m.h-26*u, m.w-16*u, 20*u, 5*u, 0.05f, 0.08f, 0.12f, 0.88f);
     uiRRect(8*u, m.h-26*u, m.w-16*u, 20*u, 5*u, 0.30f, 0.62f, 0.90f, 0.22f, 0.8f*u);
@@ -1106,6 +1125,26 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                             }
                             if (inRect({d.x+110*u, ay, 25*u, 24*u}, x, y)) { trainzConsistPop(); std::snprintf(sv.status, sizeof(sv.status), "Rangkaian: %d unit", trainzGetConsistCount()); return; }
                             if (inRect({d.x+137*u, ay, 27*u, 24*u}, x, y)) { trainzConsistReset(); if (trainzIsConsistView()) trainzToggleConsistView(); std::snprintf(sv.status, sizeof(sv.status), "Rangkaian direset"); return; }
+                        }
+                        return;
+                    }
+                }
+                if (sv.selObj >= 0) {
+                    float bw = 260*u, bh = 24*u, bx = (m.w - bw)*0.5f, by = m.h - 56*u;
+                    if (inRect({bx, by, bw, bh}, x, y)) {
+                        g_svUiTouch = true; int oi = svOFind(sv.objs, sv.selObj);
+                        if (oi >= 0) for (int i = 0; i < 6; ++i) if (inRect({bx+6*u+i*42*u, by+3*u, 38*u, 18*u}, x, y)) {
+                            svPushUndo(sv);
+                            if (i == 5) { int id = sv.selObj; svDeleteObj(sv, id); std::snprintf(sv.status, sizeof(sv.status), "Objek #%d dihapus", id); return; }
+                            auto& ob = sv.objs[oi];
+                            if (i == 0) ob.y = std::max(-10.0f, ob.y - 0.5f);
+                            else if (i == 1) ob.y = std::min(40.0f, ob.y + 0.5f);
+                            else if (i == 2) ob.scale = std::max(0.25f, ob.scale - 0.1f);
+                            else if (i == 3) ob.scale = std::min(5.0f, ob.scale + 0.1f);
+                            else ob.yaw += 3.14159265f * 0.25f;
+                            sv.dirty = true;
+                            std::snprintf(sv.status, sizeof(sv.status), "Obj #%d Y:%.1fm S:%.2fx", ob.id, ob.y, ob.scale);
+                            return;
                         }
                         return;
                     }
