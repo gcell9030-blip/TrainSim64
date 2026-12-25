@@ -679,26 +679,6 @@ static bool hasExcludedLightName(const std::string& s) {
         isBoundTok(s, "num", "0123456789") || isBoundTok(s, "int", "0123456789")) return true;
     return false;
 }
-static int classifyLightMesh(const CfgMesh& cm) {
-    std::string s = lowStr(cm.key + " " + baseName(cm.mesh));
-    if (hasExcludedLightName(s)) return 0;
-    static const char* pos[] = {"flare","headlight","headlamp","lampu","lamp","light","ditch",
-        "beam","sorot","foglamp","foglight","kabut","corona","highbeam","lowbeam",nullptr};
-    bool hit = false;
-    for (int i = 0; pos[i]; ++i) if (s.find(pos[i]) != std::string::npos) { hit = true; break; }
-    if (!hit) hit = isBoundTok(s, "hl", "0123456789frsl") || isBoundTok(s, "lp", "0123456789frsl") ||
-                    isBoundTok(s, "cor", "0123456789fr");
-    if (!hit) return 0;
-    if (s.find("front") != std::string::npos || s.find("depan") != std::string::npos ||
-        s.find("flaref") != std::string::npos || s.find("hlf") != std::string::npos ||
-        s.find("lpf") != std::string::npos || isBoundTok(s, "ff", nullptr) ||
-        isBoundTok(s, "f", "0123456789") || isBoundTok(s, "sh", nullptr)) return 1;
-    if (s.find("rear") != std::string::npos || s.find("back") != std::string::npos ||
-        s.find("belakang") != std::string::npos || s.find("flarer") != std::string::npos ||
-        s.find("hlr") != std::string::npos || s.find("lpr") != std::string::npos ||
-        isBoundTok(s, "rr", nullptr) || isBoundTok(s, "r", "0123456789") || isBoundTok(s, "lh", nullptr)) return 2;
-    return 3;
-}
 static int classifyLightAtt(const std::string& rawName) {
     std::string s = lowStr(rawName);
     if (s.rfind("a.", 0) == 0) s = s.substr(2);
@@ -720,6 +700,26 @@ static int classifyLightAtt(const std::string& rawName) {
     return 0;
 }
 struct CfgMesh { std::string key,mesh,meshAsset,att,attParent,anim; bool autoCreate=false, hasAutoCreate=false; float pos[3]={0,0,0},ori[3]={0,0,0}; std::vector<CfgCorona> coronas; };
+static int classifyLightMesh(const CfgMesh& cm) {
+    std::string s = lowStr(cm.key + " " + baseName(cm.mesh));
+    if (hasExcludedLightName(s)) return 0;
+    static const char* pos[] = {"flare","headlight","headlamp","lampu","lamp","light","ditch",
+        "beam","sorot","foglamp","foglight","kabut","corona","highbeam","lowbeam",nullptr};
+    bool hit = false;
+    for (int i = 0; pos[i]; ++i) if (s.find(pos[i]) != std::string::npos) { hit = true; break; }
+    if (!hit) hit = isBoundTok(s, "hl", "0123456789frsl") || isBoundTok(s, "lp", "0123456789frsl") ||
+                    isBoundTok(s, "cor", "0123456789fr");
+    if (!hit) return 0;
+    if (s.find("front") != std::string::npos || s.find("depan") != std::string::npos ||
+        s.find("flaref") != std::string::npos || s.find("hlf") != std::string::npos ||
+        s.find("lpf") != std::string::npos || isBoundTok(s, "ff", nullptr) ||
+        isBoundTok(s, "f", "0123456789") || isBoundTok(s, "sh", nullptr)) return 1;
+    if (s.find("rear") != std::string::npos || s.find("back") != std::string::npos ||
+        s.find("belakang") != std::string::npos || s.find("flarer") != std::string::npos ||
+        s.find("hlr") != std::string::npos || s.find("lpr") != std::string::npos ||
+        isBoundTok(s, "rr", nullptr) || isBoundTok(s, "r", "0123456789") || isBoundTok(s, "lh", nullptr)) return 2;
+    return 3;
+}
 struct CfgBog { int slot = 0; bool rev = false; std::string kuid; };
 static std::string stripTzLineComment(const std::string& in) {
     bool inQ = false;
