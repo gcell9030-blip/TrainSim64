@@ -89,6 +89,7 @@ static std::vector<int> g_consist;
 static bool g_consistLocked = false, g_showConsist = false, g_inConsistDraw = false, g_cacheDirty = false;
 static int g_lastLocoIdx = -1, g_previewIdx = -1;
 static std::string g_consistSum = "Belum ada rangkaian";
+static std::string g_consistFile;
 
 GLuint g_tzProg = 0;
 GLint uTzVP=-1, uTzMod=-1, uTzLS=-1, uTzTex=-1, uTzShMap=-1, uTzHasTex=-1, uTzAlphaMode=-1, uTzStudio=-1, uTzShMode=-1;
@@ -1769,7 +1770,6 @@ void trainzRequestLoad(int traincarIdx) {
         else { g_deferFrames = 1; g_status = "Memuat mod..."; g_curName = g_traincars[traincarIdx].name; }
     }
 }
-static std::string g_consistFile;
 void trainzSetConsistFile(const char* path) { g_consistFile = (path && path[0]) ? path : ""; }
 bool trainzConsistSave(const char* path) {
     const char* dst = (path && path[0]) ? path : g_consistFile.c_str();
