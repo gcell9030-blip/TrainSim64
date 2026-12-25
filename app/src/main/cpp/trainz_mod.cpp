@@ -1634,6 +1634,21 @@ void trainzScanAll() {
     for (const char* r : roots) scanRoot(r);
     std::sort(g_traincars.begin(), g_traincars.end(), [](const TrainzModInfo& x, const TrainzModInfo& y){ return x.name < y.name; });
     TZLOG("trainzScanAll: %zu assets, %zu traincar(s), %zu kuid(s)", g_allAssets.size(), g_traincars.size(), g_kuidMap.size());
+    if (g_consistFile.empty()) {
+        static const char* kCF[] = {
+            "/storage/emulated/0/TrainSim64/consist.krt",
+            "/storage/emulated/0/Download/TrainSim64/consist.krt",
+            "/storage/emulated/0/Android/data/dev.trainsim64/files/consist.krt",
+        };
+        for (const char* cp : kCF) {
+            std::FILE* tf = std::fopen(cp, "rb");
+            if (tf) { std::fclose(tf); g_consistFile = cp; break; }
+        }
+        if (g_consistFile.empty()) {
+            g_consistFile = g_activeDir + "/../consist.krt";
+        }
+    }
+    trainzConsistLoad(nullptr);
 }
 const std::vector<TrainzModInfo>& trainzGetMods() { return g_traincars; }
 const char* trainzGetActiveDir() { return g_activeDir.c_str(); }
