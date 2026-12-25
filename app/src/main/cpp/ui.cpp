@@ -153,7 +153,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  -  v0.9.4b", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  -  v0.9.4c", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[4] = {"RUTE", "RAILYARD", "SURVEYOR", "OPTIONS"};
     const char* subs[4] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Editor rute, rel & objek", "Anti-aliasing, shadow & FPS"};
@@ -480,7 +480,8 @@ Rect svToolRect(const Metrics& m, int i) { float u = m.u; return {12*u, (44.0f +
 Rect svActRect(const Metrics& m, int i) { float u = m.u; return {m.w - 72*u, (44.0f + i * 38.0f)*u, 60*u, 32*u}; }
 Rect svDrawerRect(const Metrics& m) { float u = m.u; return {m.w - 244*u, 44*u, 166*u, 266*u}; }
 Rect svDrawerTabRect(const Metrics& m, int t) { Rect d = svDrawerRect(m); float u = m.u; return {d.x + 5*u + t * 53*u, d.y + 6*u, 50*u, 22*u}; }
-const char* svToolName(int t) { static const char* kN[5] = {"PILIH","REL","WESEL","OBJEK","HAPUS"}; return kN[std::clamp(t,0,4)]; }
+const char* svToolName(int t) { static const char* kN[5] = {"PILIH","REL","WESEL","SPLINE","HAPUS"}; return kN[std::clamp(t,0,4)]; }
+const char* svSplineName(int st){static const char* kP[4]={"Jalan Aspal","Pagar Kawat","Tiang Listrik","Peron Beton"};return kP[std::clamp(st,0,3)];}
 const char* svStyleName(int st) { static const char* kS[3] = {"Kayu 1067 mm","Beton 1067 mm","LAA 1500V 1067"}; return kS[std::clamp(st,0,2)]; }
 bool surveyorRayGround(const Metrics& m, float sx, float sy, float& wx, float& wz) {
     const auto& sv = g_app.sv;
@@ -494,83 +495,65 @@ bool surveyorRayGround(const Metrics& m, float sx, float sy, float& wx, float& w
     float s = -camPos.y / dir.y; if (s <= 0.0f || s > 600.0f) return false;
     wx = camPos.x + dir.x * s; wz = camPos.z + dir.z * s; return true;
 }
+void surveyorSnapPt(const Metrics& m, float sx, float sy, bool isSp, float& rx, float& rz, float& gx, float& gz, int& hitN, float& pickR) {
+    const auto& sv = g_app.sv; if (!surveyorRayGround(m, sx, sy, rx, rz)) { hitN = -2; return; }
+    gx = std::clamp(sv.snapGrid ? std::round(rx/5.f)*5.f : rx, -450.f, 450.f);
+    gz = std::clamp(sv.snapGrid ? std::round(rz/5.f)*5.f : rz, -450.f, 450.f);
+    pickR = std::clamp(sv.dist * 0.065f, 3.f, 10.5f); hitN = svNNear(isSp ? sv.spNodes : sv.nodes, rx, rz, pickR);
+}
+void surveyorDragBegin(const Metrics& m, float sx, float sy) {
+    auto& sv = g_app.sv; svEnsureStarter(sv); bool isSp = (sv.tool == SV_SCENERY);
+    float rx=0,rz=0,gx=0,gz=0,pr=0; int hit=-1; surveyorSnapPt(m, sx, sy, isSp, rx, rz, gx, gz, hit, pr);
+    if (hit == -2) { std::snprintf(sv.status, sizeof(sv.status), "Arahkan ke tanah / zoom dekat"); return; }
+    const auto& ns = isSp ? sv.spNodes : sv.nodes;
+    sv.dragging=true; sv.dragIsSpline=isSp; sv.dragStartNode=hit; sv.dragEndNode=-1;
+    if (hit >= 0) { int i=svNFind(ns,hit); sv.dragX0=ns[i].x; sv.dragZ0=ns[i].z; } else { sv.dragX0=gx; sv.dragZ0=gz; }
+    sv.dragX1=sv.dragX0; sv.dragZ1=sv.dragZ0; sv.hasCursor=true; sv.cursorX=sv.dragX0; sv.cursorZ=sv.dragZ0;
+    std::snprintf(sv.status,sizeof(sv.status),isSp?"Seret tarik %s":"Seret tarik rel (%s)",isSp?svSplineName(sv.splineStyle):svStyleName(sv.trackStyle));
+}
+void surveyorDragMove(const Metrics& m, float sx, float sy) {
+    auto& sv = g_app.sv; if (!sv.dragging) return; bool isSp = sv.dragIsSpline;
+    float rx=0,rz=0,gx=0,gz=0,pr=0; int hit=-1; surveyorSnapPt(m, sx, sy, isSp, rx, rz, gx, gz, hit, pr); if (hit == -2) return;
+    const auto& ns = isSp ? sv.spNodes : sv.nodes; sv.dragEndNode = hit;
+    if (hit >= 0) { int i=svNFind(ns,hit); sv.dragX1=ns[i].x; sv.dragZ1=ns[i].z; } else { sv.dragX1=gx; sv.dragZ1=gz; }
+    sv.cursorX=sv.dragX1; sv.cursorZ=sv.dragZ1; float L=std::hypot(sv.dragX1-sv.dragX0,sv.dragZ1-sv.dragZ0);
+    std::snprintf(sv.status,sizeof(sv.status),"%s %.0fm%s",isSp?svSplineName(sv.splineStyle):"Tarik Rel",L,hit>=0?" [SNAP]":"");
+}
+void surveyorDragEnd() {
+    auto& sv = g_app.sv; if (!sv.dragging) return; sv.dragging = false;
+    bool isSp=sv.dragIsSpline; auto& ns=isSp?sv.spNodes:sv.nodes; auto& ss=isSp?sv.spSegs:sv.segs;
+    int& nxt=isSp?sv.spNextId:sv.nextId; int& sn=isSp?sv.spSelNode:sv.selNode; int& sg=isSp?sv.spSelSeg:sv.selSeg;
+    float L = std::hypot(sv.dragX1 - sv.dragX0, sv.dragZ1 - sv.dragZ0);
+    if (L < 2.5f) { if(sv.dragStartNode>=0){sn=sv.dragStartNode;sg=-1;std::snprintf(sv.status,sizeof(sv.status),"%s #%d aktif",isSp?"Spline":"Node",sn);} return; }
+    svPushUndo(sv);
+    int aId=sv.dragStartNode; if(aId<0){aId=nxt++;ns.push_back({aId,sv.dragX0,0,sv.dragZ0});}
+    int bId=sv.dragEndNode; if(bId<0){bId=nxt++;ns.push_back({bId,sv.dragX1,0,sv.dragZ1});}
+    if (aId!=bId && !svNSegEx(ss,aId,bId)) ss.push_back({aId,bId,isSp?sv.splineStyle:sv.trackStyle});
+    sn=bId; sg=-1; sv.dirty=true; int dA=svNDeg(ss,aId), dB=svNDeg(ss,bId);
+    std::snprintf(sv.status,sizeof(sv.status),"%s #%d->#%d (%.0fm)%s",isSp?"Spline":"Rel",aId,bId,L,(!isSp&&(dA>=3||dB>=3))?" [WESEL]":"");
+}
 void surveyorHandleTap(const Metrics& m, float sx, float sy) {
-    auto& sv = g_app.sv; svEnsureStarter(sv);
-    float rx = 0, rz = 0;
-    if (!surveyorRayGround(m, sx, sy, rx, rz)) { std::snprintf(sv.status, sizeof(sv.status), "Tap area tanah / zoom dekat"); return; }
-    float gx = sv.snapGrid ? std::round(rx/5.0f)*5.0f : rx, gz = sv.snapGrid ? std::round(rz/5.0f)*5.0f : rz;
-    gx = std::clamp(gx, -450.0f, 450.0f); gz = std::clamp(gz, -450.0f, 450.0f);
-    float pickR = std::clamp(sv.dist * 0.065f, 3.0f, 10.5f);
-    if (sv.tool == SV_TRACK) {
-        int hitId = svNearestNode(sv, rx, rz, pickR);
-        if (sv.selNode < 0) {
-            if (hitId >= 0) {
-                int idx = svFindNodeIdx(sv, hitId); sv.selNode = hitId; sv.selSeg = -1;
-                sv.cursorX = sv.nodes[idx].x; sv.cursorZ = sv.nodes[idx].z; sv.hasCursor = true;
-                std::snprintf(sv.status, sizeof(sv.status), "Lanjut dari Node #%d - Tap titik tujuan", hitId);
-            } else {
-                svPushUndo(sv); int nid = sv.nextId++; sv.nodes.push_back({nid, gx, 0, gz});
-                sv.selNode = nid; sv.selSeg = -1; sv.dirty = true; sv.cursorX = gx; sv.cursorZ = gz; sv.hasCursor = true;
-                std::snprintf(sv.status, sizeof(sv.status), "Node #%d (%.0f, %.0f) - Tap titik berikut", nid, gx, gz);
-            }
-            return;
-        }
-        if (hitId == sv.selNode) { sv.selNode = -1; std::snprintf(sv.status, sizeof(sv.status), "Rantai dilepas"); return; }
-        if (hitId >= 0) {
-            int hi = svFindNodeIdx(sv, hitId);
-            if (!svSegExists(sv, sv.selNode, hitId)) {
-                svPushUndo(sv); sv.segs.push_back({sv.selNode, hitId, sv.trackStyle}); sv.dirty = true;
-                int dA = svNodeDegree(sv, sv.selNode), dB = svNodeDegree(sv, hitId), fromId = sv.selNode;
-                sv.selNode = hitId; sv.selSeg = -1; sv.cursorX = sv.nodes[hi].x; sv.cursorZ = sv.nodes[hi].z; sv.hasCursor = true;
-                std::snprintf(sv.status, sizeof(sv.status), (dA>=3||dB>=3) ? "Sambung #%d->#%d [WESEL]" : "Sambung #%d->#%d", fromId, hitId);
-            } else {
-                sv.selNode = hitId; sv.cursorX = sv.nodes[hi].x; sv.cursorZ = sv.nodes[hi].z; sv.hasCursor = true;
-                std::snprintf(sv.status, sizeof(sv.status), "Pindah aktif ke Node #%d", hitId);
-            }
-            return;
-        }
-        int si = svFindNodeIdx(sv, sv.selNode); if (si < 0) { sv.selNode = -1; return; }
-        float len = std::hypot(gx - sv.nodes[si].x, gz - sv.nodes[si].z);
-        if (len < 3.0f) { std::snprintf(sv.status, sizeof(sv.status), "Terlalu dekat (<3m)"); return; }
-        svPushUndo(sv); int fromId = sv.selNode, nid = sv.nextId++;
-        sv.nodes.push_back({nid, gx, 0, gz}); sv.segs.push_back({fromId, nid, sv.trackStyle});
-        sv.selNode = nid; sv.selSeg = -1; sv.dirty = true; sv.cursorX = gx; sv.cursorZ = gz; sv.hasCursor = true;
-        std::snprintf(sv.status, sizeof(sv.status), "Rel #%d->#%d (%.0fm)", fromId, nid, len);
-        return;
-    }
+    auto& sv = g_app.sv; svEnsureStarter(sv); float rx=0,rz=0,gx=0,gz=0,pr=0; int hit=-1;
+    surveyorSnapPt(m, sx, sy, false, rx, rz, gx, gz, hit, pr); if (hit == -2) return;
+    int hSp=svNNear(sv.spNodes,rx,rz,pr), sTr=svSNear(sv.nodes,sv.segs,rx,rz,pr*0.9f), sSp=svSNear(sv.spNodes,sv.spSegs,rx,rz,pr*0.9f);
     if (sv.tool == SV_SELECT) {
-        int hitId = svNearestNode(sv, rx, rz, pickR);
-        if (hitId >= 0) {
-            int idx = svFindNodeIdx(sv, hitId), deg = svNodeDegree(sv, hitId);
-            sv.selNode = hitId; sv.selSeg = -1; sv.cursorX = sv.nodes[idx].x; sv.cursorZ = sv.nodes[idx].z; sv.hasCursor = true;
-            std::snprintf(sv.status, sizeof(sv.status), "Node #%d | %d jalur%s", hitId, deg, deg>=3?" [WESEL]":""); return;
-        }
-        int hitSeg = svNearestSeg(sv, rx, rz, pickR * 0.9f);
-        if (hitSeg >= 0) {
-            sv.selNode = -1; sv.selSeg = hitSeg; sv.cursorX = gx; sv.cursorZ = gz; sv.hasCursor = true;
-            std::snprintf(sv.status, sizeof(sv.status), "Segmen #%d->#%d | %s", sv.segs[hitSeg].a, sv.segs[hitSeg].b, svStyleName(sv.segs[hitSeg].style)); return;
-        }
-        sv.selNode = -1; sv.selSeg = -1; sv.cursorX = gx; sv.cursorZ = gz; sv.hasCursor = true;
-        std::snprintf(sv.status, sizeof(sv.status), "Cursor (%.0f, %.0f) m", gx, gz); return;
+        if(hit>=0){int i=svNFind(sv.nodes,hit),d=svNDeg(sv.segs,hit);sv.selNode=hit;sv.selSeg=sv.spSelNode=sv.spSelSeg=-1;sv.cursorX=sv.nodes[i].x;sv.cursorZ=sv.nodes[i].z;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),"Node #%d | %d jalur%s",hit,d,d>=3?" [WESEL]":"");return;}
+        if(hSp>=0){int i=svNFind(sv.spNodes,hSp);sv.spSelNode=hSp;sv.selNode=sv.selSeg=sv.spSelSeg=-1;sv.cursorX=sv.spNodes[i].x;sv.cursorZ=sv.spNodes[i].z;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),"Node spline #%d",hSp);return;}
+        if(sTr>=0){sv.selSeg=sTr;sv.selNode=sv.spSelNode=sv.spSelSeg=-1;sv.cursorX=gx;sv.cursorZ=gz;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),"Rel #%d->#%d | %s",sv.segs[sTr].a,sv.segs[sTr].b,svStyleName(sv.segs[sTr].style));return;}
+        if(sSp>=0){sv.spSelSeg=sSp;sv.selNode=sv.selSeg=sv.spSelNode=-1;sv.cursorX=gx;sv.cursorZ=gz;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),"Spline %s",svSplineName(sv.spSegs[sSp].style));return;}
+        sv.selNode=sv.selSeg=sv.spSelNode=sv.spSelSeg=-1;sv.cursorX=gx;sv.cursorZ=gz;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),"Cursor (%.0f, %.0f) m",gx,gz);return;
     }
     if (sv.tool == SV_JUNCTION) {
-        int hitId = svNearestNode(sv, rx, rz, pickR * 1.15f);
-        if (hitId >= 0) {
-            int idx = svFindNodeIdx(sv, hitId), deg = svNodeDegree(sv, hitId);
-            sv.selNode = hitId; sv.selSeg = -1; sv.cursorX = sv.nodes[idx].x; sv.cursorZ = sv.nodes[idx].z; sv.hasCursor = true;
-            std::snprintf(sv.status, sizeof(sv.status), deg>=3 ? "WESEL #%d (%d cabang) - Switch di 1C" : "Node #%d (%d jalur)", hitId, deg);
-        } else std::snprintf(sv.status, sizeof(sv.status), "Tap lingkaran hijau (wesel)");
-        return;
+        if(hit>=0){int i=svNFind(sv.nodes,hit),d=svNDeg(sv.segs,hit);sv.selNode=hit;sv.selSeg=-1;sv.cursorX=sv.nodes[i].x;sv.cursorZ=sv.nodes[i].z;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),d>=3?"WESEL #%d (%d cabang)":"Node #%d (%d jalur)",hit,d);}
+        else std::snprintf(sv.status,sizeof(sv.status),"Tap lingkaran hijau (wesel)"); return;
     }
     if (sv.tool == SV_DELETE) {
-        int hitId = svNearestNode(sv, rx, rz, pickR);
-        if (hitId >= 0) { svPushUndo(sv); svDeleteNode(sv, hitId); std::snprintf(sv.status, sizeof(sv.status), "Node #%d dihapus", hitId); return; }
-        int hitSeg = svNearestSeg(sv, rx, rz, pickR * 0.9f);
-        if (hitSeg >= 0) { svPushUndo(sv); svDeleteSegIdx(sv, hitSeg); std::snprintf(sv.status, sizeof(sv.status), "Segmen dihapus"); return; }
-        std::snprintf(sv.status, sizeof(sv.status), "Tap lingkaran node / badan rel"); return;
+        if(hit>=0){svPushUndo(sv);svDeleteNode(sv,hit);std::snprintf(sv.status,sizeof(sv.status),"Node rel #%d dihapus",hit);return;}
+        if(hSp>=0){svPushUndo(sv);svDelN(sv.spNodes,sv.spSegs,hSp);sv.spSelNode=sv.spSelSeg=-1;sv.dirty=true;std::snprintf(sv.status,sizeof(sv.status),"Node spline #%d dihapus",hSp);return;}
+        if(sTr>=0){svPushUndo(sv);svDeleteSegIdx(sv,sTr);std::snprintf(sv.status,sizeof(sv.status),"Segmen rel dihapus");return;}
+        if(sSp>=0){svPushUndo(sv);sv.spSegs.erase(sv.spSegs.begin()+sSp);sv.spSelSeg=-1;sv.dirty=true;std::snprintf(sv.status,sizeof(sv.status),"Segmen spline dihapus");return;}
+        std::snprintf(sv.status,sizeof(sv.status),"Tap lingkaran node / badan rel atau spline"); return;
     }
-    sv.cursorX = gx; sv.cursorZ = gz; sv.hasCursor = true;
-    std::snprintf(sv.status, sizeof(sv.status), "Objek (%.0f, %.0f) - Tahap 1C", gx, gz);
 }
 void drawSurveyor(const Metrics& m) {
     float u = m.u; const auto& sv = g_app.sv;
@@ -593,7 +576,7 @@ void drawSurveyor(const Metrics& m) {
     topPill(svTopRect(m,3), sv.camOrbit?"CAM: ORB":"CAM: PAN", sv.camOrbit, 0.66f,0.42f,0.14f);
     topPill(svTopRect(m,4), "OPT", false, 0,0,0);
     static const float kTC[5][3] = {{0.20f,0.52f,0.88f},{0.78f,0.58f,0.14f},{0.16f,0.64f,0.40f},{0.16f,0.58f,0.72f},{0.78f,0.22f,0.22f}};
-    static const char* kTSub[5] = {"Select","Track","Switch","Asset","Erase"};
+    static const char* kTSub[5] = {"Select","Track","Switch","Spline","Erase"};
     for (int i = 0; i < 5; ++i) {
         Rect r = svToolRect(m, i); bool sel = (sv.tool == i);
         uiRRect(r.x, r.y, r.w, r.h, 7*u, sel?kTC[i][0]:0.08f, sel?kTC[i][1]:0.10f, sel?kTC[i][2]:0.15f, sel?0.94f:0.84f);
@@ -613,7 +596,7 @@ void drawSurveyor(const Metrics& m) {
         Rect d = svDrawerRect(m);
         uiRRect(d.x, d.y, d.w, d.h, 10*u, 0.07f, 0.10f, 0.14f, 0.92f);
         uiRRect(d.x, d.y, d.w, d.h, 10*u, 0.30f, 0.72f, 0.96f, 0.42f, 1.1f*u);
-        const char* tabs[3] = {"REL","OBJEK","KERETA"};
+        const char* tabs[3] = {"REL","SPLINE","KERETA"};
         for (int t = 0; t < 3; ++t) {
             Rect tr = svDrawerTabRect(m, t); bool act = (sv.drawerTab == t);
             uiRRect(tr.x, tr.y, tr.w, tr.h, 5*u, act?0.16f:0.12f, act?0.48f:0.16f, act?0.78f:0.22f, act?0.96f:0.84f);
@@ -640,13 +623,19 @@ void drawSurveyor(const Metrics& m) {
             uiRRect(d.x+6*u, d.y+235*u, d.w-12*u, 24*u, 5*u, hasSel?0.66f:0.16f, hasSel?0.20f:0.18f, hasSel?0.20f:0.22f, hasSel?0.95f:0.68f);
             uiText("HAPUS PILIHAN", d.x+d.w*0.5f, d.y+247*u, 8.0f*u, 1, true, 1,1,1,1, false);
         } else if (sv.drawerTab == 1) {
-            uiText("OBJEK RUTE (1C)", d.x+8*u, d.y+42*u, 7.2f*u, 0, true, 0.68f,0.82f,0.96f,0.92f, false);
-            static const char* kObj[5] = {"Pohon","Tiang LAA","Sinyal","Peron","Bangunan"};
-            for (int i = 0; i < 5; ++i) {
-                Rect r = {d.x+6*u, d.y+52*u+i*32*u, d.w-12*u, 28*u};
-                uiRRect(r.x, r.y, r.w, r.h, 5*u, 0.10f, 0.14f, 0.19f, 0.84f);
-                uiText(kObj[i], r.x+8*u, r.y+14*u, 8.2f*u, 0, false, 0.86f,0.90f,0.96f,0.90f, false);
+            uiText("GAYA SPLINE", d.x+8*u, d.y+42*u, 7.4f*u, 0, true, 0.36f,0.88f,1.f,0.94f, false);
+            for (int i = 0; i < 4; ++i) {
+                Rect r = {d.x+6*u, d.y+52*u+i*28*u, d.w-12*u, 24*u}; bool sel = (sv.splineStyle == i);
+                uiRRect(r.x, r.y, r.w, r.h, 5*u, sel?0.12f:0.11f, sel?0.56f:0.15f, sel?0.74f:0.20f, sel?0.96f:0.88f);
+                uiText(svSplineName(i), r.x+8*u, r.y+r.h*0.5f, 8.2f*u, 0, true, 1,1,1,1, false);
             }
+            char p1[32], p2[32]; std::snprintf(p1,sizeof(p1),"Node   : %zu",sv.spNodes.size()); std::snprintf(p2,sizeof(p2),"Segmen : %zu",sv.spSegs.size());
+            uiRRect(d.x+6*u, d.y+172*u, d.w-12*u, 42*u, 6*u, 0.05f, 0.08f, 0.11f, 0.85f);
+            uiText(p1, d.x+14*u, d.y+186*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.95f, false);
+            uiText(p2, d.x+14*u, d.y+201*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.95f, false);
+            bool hasSp = (sv.spSelNode>=0 || sv.spSelSeg>=0);
+            uiRRect(d.x+6*u, d.y+235*u, d.w-12*u, 24*u, 5*u, hasSp?0.66f:0.16f, hasSp?0.20f:0.18f, hasSp?0.20f:0.22f, hasSp?0.95f:0.68f);
+            uiText("HAPUS PILIHAN", d.x+d.w*0.5f, d.y+247*u, 8.0f*u, 1, true, 1,1,1,1, false);
         } else {
             const auto& mods = trainzGetMods();
             int pages = std::max(1, ((int)mods.size()+4)/5), pg = std::clamp(sv.modPage, 0, pages-1);
@@ -669,7 +658,7 @@ void drawSurveyor(const Metrics& m) {
     }
     uiRRect(12*u, m.h-28*u, m.w-24*u, 20*u, 6*u, 0.06f, 0.08f, 0.12f, 0.84f);
     uiText(sv.status, 20*u, m.h-18*u, 8.0f*u, 0, false, 0.90f,0.94f,0.98f,0.94f, false);
-    char cBuf[64]; std::snprintf(cBuf, sizeof(cBuf), "N%zu S%zu W%d | Z %.0fm", sv.nodes.size(), sv.segs.size(), svCountJunctions(sv), sv.dist);
+    char cBuf[64]; std::snprintf(cBuf, sizeof(cBuf), "N%zu S%zu W%d P%zu | Z %.0fm", sv.nodes.size(), sv.segs.size(), svCountJunctions(sv), sv.spSegs.size(), sv.dist);
     uiText(cBuf, m.w-20*u, m.h-18*u, 8.0f*u, 2, true, 0.62f,0.84f,1.0f,0.94f, false);
 }
 
@@ -819,6 +808,13 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                                 else if (sv.selSeg>=0) { int si=sv.selSeg; svPushUndo(sv); svDeleteSegIdx(sv,si); std::snprintf(sv.status, sizeof(sv.status), "Segmen dihapus"); }
                                 return;
                             }
+                        } else if (sv.drawerTab == 1) {
+                            for (int i = 0; i < 4; ++i) if (inRect({d.x+6*u, d.y+52*u+i*28*u, d.w-12*u, 24*u}, x, y)) { sv.splineStyle=i; sv.tool=SV_SCENERY; std::snprintf(sv.status,sizeof(sv.status),"Spline: %s",svSplineName(i)); return; }
+                            if (inRect({d.x+6*u, d.y+235*u, d.w-12*u, 24*u}, x, y)) {
+                                if (sv.spSelNode>=0){svPushUndo(sv);svDelN(sv.spNodes,sv.spSegs,sv.spSelNode);sv.spSelNode=-1;sv.dirty=true;std::snprintf(sv.status,sizeof(sv.status),"Node spline dihapus");}
+                                else if (sv.spSelSeg>=0){svPushUndo(sv);sv.spSegs.erase(sv.spSegs.begin()+sv.spSelSeg);sv.spSelSeg=-1;sv.dirty=true;std::snprintf(sv.status,sizeof(sv.status),"Segmen spline dihapus");}
+                                return;
+                            }
                         } else if (sv.drawerTab == 2) {
                             const auto& mods = trainzGetMods();
                             int pages = std::max(1, ((int)mods.size()+4)/5);
@@ -832,8 +828,9 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 if (y >= m.h - 32*u) { g_svUiTouch = true; return; }
                 g_svUiTouch = false; g_svDragged = false; g_svStartX = x; g_svStartY = y;
                 g_camPid0 = pid; g_camX0 = x; g_camY0 = y; g_pinchDist = -1;
+                if (sv.tool == SV_TRACK || sv.tool == SV_SCENERY) surveyorDragBegin(m, x, y);
             } else if (!g_svUiTouch && g_camPid1 == -1) {
-                g_svDragged = true; g_camPid1 = pid;
+                g_svDragged = true; g_app.sv.dragging = false; g_camPid1 = pid;
                 for (int i = 0; i < count; ++i) if (ids[i] == g_camPid0) { g_pinchDist = std::hypot(xs[i]-x, ys[i]-y); break; }
             }
             return;
@@ -903,7 +900,8 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
             if (g_app.screen == SCR_RAILYARD) { g_app.ryYaw -= dx*0.006f; g_app.ryPitch = std::clamp(g_app.ryPitch + dy*0.004f, 0.04f, 1.15f); }
             else if (g_app.screen == SCR_SURVEYOR) {
                 if (!g_svDragged && std::hypot(xs[i0] - g_svStartX, ys[i0] - g_svStartY) > 6.0f * u) g_svDragged = true;
-                if (g_svDragged) {
+                if (g_app.sv.dragging) surveyorDragMove(m, xs[i0], ys[i0]);
+                else if (g_svDragged) {
                     if (g_app.sv.camOrbit) {
                         g_app.sv.yaw -= dx * 0.006f;
                         g_app.sv.pitch = std::clamp(g_app.sv.pitch + dy * 0.005f, 0.15f, 1.48f);
@@ -928,9 +926,11 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 g_app.screen = (bi == 0) ? SCR_ROUTES : (bi == 1 ? SCR_RAILYARD : (bi == 2 ? SCR_SURVEYOR : SCR_OPTIONS));
             }
         }
-        if (action == 1 && g_app.screen == SCR_SURVEYOR && !g_svUiTouch && !g_svDragged && g_camPid1 == -1 && aIdx >= 0 && aIdx < count) {
-            surveyorHandleTap(m, xs[aIdx], ys[aIdx]);
+        if (action == 1 && g_app.screen == SCR_SURVEYOR && !g_svUiTouch && g_camPid1 == -1 && aIdx >= 0 && aIdx < count) {
+            if (g_app.sv.dragging) surveyorDragEnd();
+            else if (!g_svDragged) surveyorHandleTap(m, xs[aIdx], ys[aIdx]);
         }
+        if (action == 3 || action == 6) g_app.sv.dragging = false;
         if (action == 6 && aIdx >= 0 && aIdx < count) {
             int pid = ids[aIdx]; for (int lv = 0; lv < 5; ++lv) if (g_leverPid[lv] == pid) g_leverPid[lv] = -1;
             if (g_camPid1 == pid) { g_camPid1 = -1; g_pinchDist = -1; for (int i=0;i<count;++i) if (ids[i]==g_camPid0){g_camX0=xs[i];g_camY0=ys[i];} }
