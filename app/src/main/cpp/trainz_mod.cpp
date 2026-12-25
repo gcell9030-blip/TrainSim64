@@ -73,6 +73,17 @@ struct LoadedMod {
     std::vector<CabCam> cabCams;
     int cabCamIdx = 0; int idx = -1, tris = 0; bool ready = false; std::vector<MeshPart> parts; std::vector<GLuint> textures; } g_cur;
 int g_wantIdx = -1;
+struct ModLim { float zFront = -8.0f, zRear = 8.0f; };
+struct ModMeta { std::string hornDir, engDir, name, status; bool hasHorn=false, hasEngSpec=false; float engMax=34.4f, engAcc=1.25f, engDec=1.0f, engDrag=0.0011f; };
+static std::unordered_map<int, LoadedMod> g_modCache;
+static std::unordered_map<int, ModLim> g_modLim;
+static std::unordered_map<int, float> g_modMass;
+static std::unordered_map<int, ModMeta> g_modMeta;
+static std::vector<int> g_consist;
+static bool g_consistLocked = false, g_showConsist = false, g_inConsistDraw = false, g_cacheDirty = false;
+static int g_lastLocoIdx = -1, g_previewIdx = -1;
+static std::string g_consistSum = "Belum ada rangkaian";
+
 GLuint g_tzProg = 0;
 GLint uTzVP=-1, uTzMod=-1, uTzLS=-1, uTzTex=-1, uTzShMap=-1, uTzHasTex=-1, uTzAlphaMode=-1, uTzStudio=-1, uTzShMode=-1;
 GLint uTzOpacity=-1, uTzBaseCol=-1, uTzSunDir=-1, uTzSunCol=-1, uTzFogCol=-1, uTzFogD=-1, uTzCamPos=-1;
@@ -931,6 +942,7 @@ void main(){
     }
 }
 void ensureLoaded() {
+    if (g_inConsistDraw) return;
     if (g_wantIdx < 0 || g_wantIdx >= (int)g_traincars.size()) return;
     if (g_cur.ready && g_cur.idx == g_wantIdx) return;
     if (g_deferFrames > 0) { g_deferFrames--; return; }
@@ -1203,7 +1215,8 @@ void ensureLoaded() {
         }
     }
     tzFileLog("ENG v0.9.2a ok=%d spec=%s mass=%.0f max=%.1f acc=%.2f dec=%.2f",g_hasEngSpec?1:0,m.engSpecKuid.c_str(),mKg,g_engMaxMps,g_engAccel,g_engDecel);
-    { auto ilf=atts.find("a.limfront"), ilb=atts.find("a.limback"); float zf=ilf!=atts.end()?tzToGl(ilf->second.xf).m[14]:0, zb=ilb!=atts.end()?tzToGl(ilb->second.xf).m[14]:0; if(g_cur.flip180){zf=-zf;zb=-zb;} tzFileLog("LIM %s cat=%s front=%.2f back=%.2f len=%.2f attOk=%d",m.isLoco?"LOKO":"GERBONG",m.catClass.c_str(),zf,zb,std::fabs(zf-zb),attOk); }
+    { auto ilf=atts.find("a.limfront"), ilb=atts.find("a.limback"); float zf=ilf!=atts.end()?tzToGl(ilf->second.xf).m[14]:0, zb=ilb!=atts.end()?tzToGl(ilb->second.xf).m[14]:0; if(g_cur.flip180){zf=-zf;zb=-zb;} tzFileLog("LIM %s cat=%s front=%.2f back=%.2f len=%.2f attOk=%d",m.isLoco?"LOKO":"GERBONG",m.catClass.c_str(),zf,zb,std::fabs(zf-zb),attOk);
+    { float _z0=std::min(zf,zb), _z1=std::max(zf,zb); if(std::fabs(_z1-_z0)<3.0f){ float _hl=m.isLoco?7.6f:10.2f; _z0=-_hl; _z1=_hl; } g_modLim[g_cur.idx]={_z0,_z1}; g_modMass[g_cur.idx]=(m.massKg>0.0f?m.massKg:(m.isLoco?84000.0f:32000.0f)); } }
     tzFileLog("ORIENT flip180=%d | CAMS=%d def=%d | attMiss=%d", g_cur.flip180?1:0, (int)g_cur.cabCams.size(), g_cur.cabCamIdx, meshSkipped);
     tzFileLog("LOAD done: %s", buf);
 }
@@ -1266,6 +1279,7 @@ void trainzSetJni(JNIEnv* env, jclass cls) {
 }
 void trainzSetEnv(JNIEnv* env) { g_env = env; }
 void trainzScanAll() {
+    g_cacheDirty=true; g_consist.clear(); g_consistLocked=false; g_showConsist=false; g_lastLocoIdx=-1; g_previewIdx=-1; g_modLim.clear(); g_modMass.clear(); g_modMeta.clear(); g_consistSum="Belum ada rangkaian";
     g_allAssets.clear(); g_traincars.clear(); g_kuidMap.clear();
     const char* roots[] = {
         "/storage/emulated/0/TrainSim64/trains",
@@ -1294,8 +1308,127 @@ void trainzSyncAudio(int notch0to8, bool driving, bool hornHeld, bool muted) {
     }
     g_env->CallStaticVoidMethod(g_audCls, g_audStateMid, (jint)notch0to8, (jboolean)driving, (jboolean)hornHeld, (jboolean)muted);
 }
-void trainzRequestLoad(int traincarIdx) { g_wantIdx = traincarIdx; g_cur.ready = false; g_deferFrames = 2; g_status = "Memuat mod..."; if (traincarIdx>=0 && traincarIdx<(int)g_traincars.size()) g_curName=g_traincars[traincarIdx].name; }
-void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz) {
+static std::string shortCarName(const std::string& nm) {
+    if (nm.size() <= 14) return nm;
+    size_t p = nm.find(" - "); std::string t = (p != std::string::npos && p + 3 < nm.size()) ? nm.substr(p + 3) : nm;
+    if (t.rfind("JIRC ", 0) == 0) t = t.substr(5);
+    p = t.find('['); if (p != std::string::npos && p > 2) t = trimStr(t.substr(0, p));
+    p = t.find(" v"); if (p != std::string::npos && p > 2) t = trimStr(t.substr(0, p));
+    return t.size() > 14 ? t.substr(0, 14) : t;
+}
+static float carMassKg(int idx) {
+    auto it = g_modMass.find(idx); if (it != g_modMass.end()) return it->second;
+    if (idx < 0 || idx >= (int)g_traincars.size()) return 32000.0f;
+    return g_traincars[idx].massKg > 0.0f ? g_traincars[idx].massKg : (g_traincars[idx].isLoco ? 84000.0f : 32000.0f);
+}
+static void refreshConsistSum() {
+    if (g_consist.empty()) { g_consistSum = "Rangkaian kosong (pilih mod + RANGKAI)"; return; }
+    float totT = 0.0f; for (int idx : g_consist) totT += carMassKg(idx) / 1000.0f;
+    std::string lead = shortCarName(g_traincars[g_consist[0]].name);
+    char b[96];
+    if (g_consist.size() == 1) std::snprintf(b, sizeof(b), "RANGKAIAN (1 | %.0ft): %s", totT, lead.c_str());
+    else {
+        int nTr = (int)g_consist.size() - 1;
+        std::snprintf(b, sizeof(b), "RANGKAIAN (%zu | %.0ft): %s + %d %s", g_consist.size(), totT, lead.c_str(), nTr, nTr==1?shortCarName(g_traincars[g_consist[1]].name).c_str():"gerbong");
+    }
+    g_consistSum = b;
+}
+static void applyMeta(int idx) {
+    auto it = g_modMeta.find(idx); if (it == g_modMeta.end()) return;
+    const ModMeta& mm = it->second;
+    g_curHornDir=mm.hornDir; g_curEngDir=mm.engDir; g_curName=mm.name; g_status=mm.status;
+    g_curHasHorn=mm.hasHorn; g_hasEngSpec=mm.hasEngSpec;
+    g_engMaxMps=mm.engMax; g_engAccel=mm.engAcc; g_engDecel=mm.engDec; g_engDrag=mm.engDrag;
+}
+static void flushDirtyCache() {
+    if (!g_cacheDirty) return; g_cacheDirty = false;
+    for (auto& kv : g_modCache) { g_cur = std::move(kv.second); freeLoaded(); }
+    g_modCache.clear(); freeLoaded(); g_cur = LoadedMod{}; g_wantIdx = -1;
+}
+static void stashCur() {
+    if (g_cur.ready && g_cur.idx >= 0) { g_modCache[g_cur.idx] = std::move(g_cur); g_cur = LoadedMod{}; }
+}
+static void restoreCur(int idx) {
+    auto it = g_modCache.find(idx);
+    if (it != g_modCache.end()) { g_cur = std::move(it->second); g_modCache.erase(it); applyMeta(idx); }
+}
+static bool ensureCarCached(int targetIdx, bool isLead) {
+    if (targetIdx < 0 || targetIdx >= (int)g_traincars.size()) return false;
+    if ((g_cur.ready && g_cur.idx == targetIdx) || g_modCache.count(targetIdx)) return true;
+    stashCur();
+    std::string svH=g_curHornDir,svE=g_curEngDir,svN=g_curName,svS=g_status;
+    bool svHH=g_curHasHorn,svES=g_hasEngSpec; float svM=g_engMaxMps,svA=g_engAccel,svD=g_engDecel,svDr=g_engDrag;
+    int svWant=g_wantIdx, svDef=g_deferFrames;
+    g_wantIdx = targetIdx; g_deferFrames = 0; ensureLoaded();
+    bool ok = (g_cur.ready && g_cur.idx == targetIdx);
+    if (ok) {
+        g_modMeta[targetIdx] = {g_curHornDir,g_curEngDir,g_curName,g_status,g_curHasHorn,g_hasEngSpec,g_engMaxMps,g_engAccel,g_engDecel,g_engDrag};
+        g_modCache[targetIdx] = std::move(g_cur); g_cur = LoadedMod{};
+    }
+    if (!isLead) { g_curHornDir=svH; g_curEngDir=svE; g_curName=svN; g_status=svS; g_curHasHorn=svHH; g_hasEngSpec=svES; g_engMaxMps=svM; g_engAccel=svA; g_engDecel=svD; g_engDrag=svDr; }
+    g_wantIdx = svWant; g_deferFrames = svDef; return ok;
+}
+static std::vector<int> buildDrawList(bool studio) {
+    if (!g_consist.empty() && (!studio || g_showConsist)) return g_consist;
+    if (g_previewIdx >= 0 && g_previewIdx < (int)g_traincars.size()) return {g_previewIdx};
+    if (g_wantIdx >= 0 && g_wantIdx < (int)g_traincars.size()) return {g_wantIdx};
+    return {};
+}
+static void prepConsistFrame(const std::vector<int>& list, bool studio) {
+    flushDirtyCache();
+    if (!studio && g_deferFrames > 0) g_deferFrames = 0;
+    for (size_t i = 0; i < list.size(); ++i) {
+        int idx = list[i];
+        if ((g_cur.ready && g_cur.idx == idx) || g_modCache.count(idx)) continue;
+        if (g_deferFrames > 0) { g_deferFrames--; break; }
+        ensureCarCached(idx, i == 0); break;
+    }
+}
+static void computeOffsets(const std::vector<int>& list, std::vector<float>& outZ, float& outCenter) {
+    outZ.assign(list.size(), 0.0f); outCenter = 0.0f; if (list.empty()) return;
+    float zMin=-7.6f, zMax=7.6f;
+    for (size_t i=0; i<list.size(); ++i) {
+        auto it=g_modLim.find(list[i]);
+        float zf=it!=g_modLim.end()?it->second.zFront:(g_traincars[list[i]].isLoco?-7.6f:-10.2f);
+        float zr=it!=g_modLim.end()?it->second.zRear:(g_traincars[list[i]].isLoco?7.6f:10.2f);
+        if (i==0) { outZ[0]=0.0f; zMin=zf; zMax=zr; }
+        else {
+            auto itp=g_modLim.find(list[i-1]);
+            float pzr=itp!=g_modLim.end()?itp->second.zRear:(g_traincars[list[i-1]].isLoco?7.6f:10.2f);
+            outZ[i]=outZ[i-1]+pzr-zf+0.08f; zMin=std::min(zMin,outZ[i]+zf); zMax=std::max(zMax,outZ[i]+zr);
+        }
+    }
+    outCenter = 0.5f * (zMin + zMax);
+}
+void trainzRequestLoad(int traincarIdx) {
+    g_previewIdx = traincarIdx; g_wantIdx = traincarIdx;
+    if (traincarIdx>=0 && traincarIdx<(int)g_traincars.size()) {
+        if (g_traincars[traincarIdx].isLoco) g_lastLocoIdx = traincarIdx;
+        if (!g_consistLocked) { g_consist = {traincarIdx}; g_showConsist = false; refreshConsistSum(); }
+        if ((g_cur.ready && g_cur.idx == traincarIdx) || g_modCache.count(traincarIdx)) applyMeta(traincarIdx);
+        else { g_deferFrames = 1; g_status = "Memuat mod..."; g_curName = g_traincars[traincarIdx].name; }
+    }
+}
+void trainzConsistAdd(int traincarIdx) {
+    if (traincarIdx < 0 || traincarIdx >= (int)g_traincars.size() || g_consist.size() >= 8) return;
+    if (!g_consistLocked) {
+        g_consistLocked = true; g_consist.clear();
+        if (!g_traincars[traincarIdx].isLoco && g_lastLocoIdx >= 0 && g_lastLocoIdx < (int)g_traincars.size()) g_consist.push_back(g_lastLocoIdx);
+    }
+    g_consist.push_back(traincarIdx); g_showConsist = true; refreshConsistSum();
+}
+void trainzConsistPop() { if (g_consist.size() > 1) g_consist.pop_back(); if (g_consist.size() <= 1) g_consistLocked = false; refreshConsistSum(); }
+void trainzConsistReset() {
+    g_consistLocked = false; g_showConsist = false; g_consist.clear();
+    if (g_previewIdx >= 0 && g_previewIdx < (int)g_traincars.size()) g_consist.push_back(g_previewIdx);
+    refreshConsistSum();
+}
+void trainzToggleConsistView() { g_showConsist = !g_showConsist; }
+bool trainzIsConsistView() { return g_showConsist; }
+int trainzGetConsistCount() { return (int)g_consist.size(); }
+const char* trainzGetConsistSummary() { return g_consistSum.c_str(); }
+
+static void trainzDrawShadowOne(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz) {
     (void)uShLS; (void)ls16; ensureLoaded(); if (!g_cur.ready || uShModel < 0) return;
     glDisable(GL_CULL_FACE);
     for (const auto& pt : g_cur.parts) {
@@ -1306,7 +1439,22 @@ void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff
     }
     glBindVertexArray(0); glEnable(GL_CULL_FACE);
 }
-void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
+void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz) {
+    bool studio = (yOff < -0.1f); std::vector<int> list = buildDrawList(studio);
+    if (list.empty()) { trainzDrawShadowOne(uShLS, uShModel, ls16, yOff, tz); return; }
+    prepConsistFrame(list, studio);
+    std::vector<float> oz; float zc=0.0f; computeOffsets(list, oz, zc);
+    float baseTz = (studio && list.size()>1) ? (tz-zc) : tz;
+    stashCur(); g_inConsistDraw=true;
+    for (size_t i=0; i<list.size(); ++i) {
+        auto it=g_modCache.find(list[i]); if(it==g_modCache.end()||!it->second.ready) continue;
+        std::swap(g_cur, it->second);
+        trainzDrawShadowOne(uShLS, uShModel, ls16, yOff, baseTz+oz[i]);
+        std::swap(g_cur, it->second);
+    }
+    g_inConsistDraw=false; restoreCur(list[0]);
+}
+static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* ls16,
     const float* sunDir3, const float* sunCol3, const float* fogCol3,
     float fogD, int shadowMode, bool studio, float yOff, float tz) {
     ensureShader(); ensureLoaded(); if (!g_cur.ready || !g_tzProg) return;
@@ -1421,6 +1569,22 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
     if (uShM >= 0) { glActiveTexture(GL_TEXTURE0 + shUnit); glBindTexture(GL_TEXTURE_2D, (GLuint)shTex); }
     glActiveTexture(GL_TEXTURE0); glUseProgram(mainProg);
 }
+void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16, const float* sunDir3, const float* sunCol3, const float* fogCol3, float fogD, int shadowMode, bool studio, float yOff, float tz) {
+    std::vector<int> list = buildDrawList(studio);
+    if (list.empty()) { trainzDrawMainOne(mainProg, vp16, ls16, sunDir3, sunCol3, fogCol3, fogD, shadowMode, studio, yOff, tz); return; }
+    prepConsistFrame(list, studio);
+    std::vector<float> oz; float zc=0.0f; computeOffsets(list, oz, zc);
+    float baseTz = (studio && list.size()>1) ? (tz-zc) : tz;
+    stashCur(); bool svHL=g_sim.headlightOn; float svDt=g_sim.dt; g_inConsistDraw=true;
+    for (size_t i=0; i<list.size(); ++i) {
+        auto it=g_modCache.find(list[i]); if(it==g_modCache.end()||!it->second.ready) continue;
+        g_sim.headlightOn=(i==0)?svHL:false; g_sim.dt=(i==0)?svDt:0.0f;
+        std::swap(g_cur, it->second);
+        trainzDrawMainOne(mainProg, vp16, ls16, sunDir3, sunCol3, fogCol3, fogD, shadowMode, studio, yOff, baseTz+oz[i]);
+        std::swap(g_cur, it->second);
+    }
+    g_inConsistDraw=false; g_sim.headlightOn=svHL; g_sim.dt=0.0f; restoreCur(list[0]);
+}
 
 int trainzGetCabCamCount() { return g_cur.ready ? (int)g_cur.cabCams.size() : 0; }
 int trainzGetCabCamIdx() { return g_cur.cabCamIdx; }
@@ -1443,4 +1607,9 @@ void trainzSetSimState(float dt,bool headlightOn,int rev02,int thr08,int dyn08,i
     g_sim.speedMps=speedMps; g_sim.mrPsi=mrPsi; g_sim.eqPsi=eqPsi; g_sim.tpPsi=tpPsi; g_sim.bcPsi=bcPsi; g_sim.hornOn=hornOn; g_sim.inDrive=inDrive;
 }
 
-bool trainzGetEngineSpec(float& maxMps,float& accelMps2,float& decelMps2,float& dragK){ if(!g_hasEngSpec) return false; maxMps=g_engMaxMps; accelMps2=g_engAccel; decelMps2=g_engDecel; dragK=g_engDrag; return true; }
+bool trainzGetEngineSpec(float& maxMps,float& accelMps2,float& decelMps2,float& dragK){
+    if(!g_hasEngSpec) return false;
+    float sc=1.0f;
+    if(g_consist.size()>1){ float lm=std::max(carMassKg(g_consist[0]),20000.0f), tm=0.0f; for(int idx:g_consist) tm+=carMassKg(idx); sc=std::clamp(lm/std::max(tm,lm),0.25f,1.0f); }
+    maxMps=g_engMaxMps; accelMps2=g_engAccel*sc; decelMps2=g_engDecel*std::clamp(0.65f+0.35f*sc,0.55f,1.0f); dragK=g_engDrag; return true;
+}

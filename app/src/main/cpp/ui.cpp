@@ -151,7 +151,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  ·  v0.9.2a", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  ·  v0.9.2b", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[3] = {"RUTE", "RAILYARD", "OPTIONS"};
     const char* subs[3] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Anti-aliasing, shadow & FPS"};
@@ -170,7 +170,7 @@ void drawMainMenu(const Metrics& m) {
     // Active train pill at bottom of menu dock
     uiRRect(24*u, m.h - 56*u, 202*u, 32*u, 6*u, 0.05f, 0.07f, 0.10f, 0.75f);
     uiText("ARMADA AKTIF", 34*u, m.h - 46*u, 7.6f*u, 0, true, 0.52f, 0.74f, 0.96f, 0.9f, false);
-    uiText((g_app.selectedMod >= 0 ? trainzGetActiveName() : kTrains[g_app.selectedTrain].name), 34*u, m.h - 33*u, 10.5f*u, 0, true, 0.94f, 0.96f, 0.98f, 0.95f, false);
+    uiText((g_app.selectedMod >= 0 ? (trainzGetConsistCount()>1 ? trainzGetConsistSummary() : trainzGetActiveName()) : kTrains[g_app.selectedTrain].name), 34*u, m.h - 33*u, 10.5f*u, 0, true, 0.94f, 0.96f, 0.98f, 0.95f, false);
 }
 
 void drawRoutes(const Metrics& m) {
@@ -264,6 +264,17 @@ void drawRailyard(const Metrics& m) {
         uiText((g_app.selectedMod >= 0 ? trainzGetActiveName() : kTrains[g_app.selectedTrain].name), bx + 14*u, m.h - 40*u, 12*u, 0, true, 1, 1, 1, 1);
         uiText(kTrains[g_app.selectedTrain].spec, bx + 14*u, m.h - 24*u, 9.0f*u, 0, false, 0.76f, 0.84f, 0.94f, 0.90f, false);
     }
+    uiRRect(bx, 14*u, bw, 26*u, 7*u, 0.08f, 0.10f, 0.14f, 0.90f);
+    uiText(clip(trainzGetConsistSummary(), 52).c_str(), bx + 12*u, 27*u, 8.6f*u, 0, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
+    uiRRect(bx, 44*u, 82*u, 22*u, 6*u, 0.12f, 0.42f, 0.28f, 0.95f);
+    uiText("+ RANGKAI", bx + 41*u, 55*u, 8.0f*u, 1, true, 1, 1, 1, 1, false);
+    uiRRect(bx + 88*u, 44*u, 82*u, 22*u, 6*u, 0.42f, 0.18f, 0.18f, 0.95f);
+    uiText("- HAPUS", bx + 129*u, 55*u, 8.0f*u, 1, true, 1, 1, 1, 1, false);
+    bool cv = trainzIsConsistView();
+    uiRRect(bx + 176*u, 44*u, 82*u, 22*u, 6*u, cv?0.16f:0.20f, cv?0.44f:0.24f, cv?0.76f:0.30f, 0.95f);
+    uiText(cv?"MODE: FULL":"MODE: SOLO", bx + 217*u, 55*u, 7.6f*u, 1, true, 1, 1, 1, 1, false);
+    uiRRect(bx + 264*u, 44*u, 82*u, 22*u, 6*u, 0.22f, 0.25f, 0.30f, 0.95f);
+    uiText("RESET", bx + 305*u, 55*u, 8.0f*u, 1, true, 1, 1, 1, 1, false);
     uiRRect(m.w - 224*u, m.h - 48*u, 94*u, 28*u, 6*u, g_app.headlightOn?0.78f:0.22f, g_app.headlightOn?0.58f:0.26f, g_app.headlightOn?0.12f:0.32f, 0.96f);
     uiText(g_app.headlightOn ? "LAMPU: ON" : "LAMPU: OFF", m.w - 177*u, m.h - 34*u, 9.2f*u, 1, true, 1, 1, 1, 1, false);
     uiRRect(m.w - 120*u, m.h - 48*u, 96*u, 28*u, 6*u, 0.18f, 0.22f, 0.28f, 0.95f);
@@ -580,6 +591,11 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 int mi = g_app.modPage * 3 + j; if (mi >= (int)mods.size()) break;
                 if (inRect({22*u, (190.0f + j * 33.0f)*u, 190*u, 30*u}, x, y)) { g_app.selectedMod = mi; trainzRequestLoad(mi); return; }
             }
+            float bx = 232*u;
+            if (inRect({bx, 44*u, 82*u, 22*u}, x, y)) { if (g_app.selectedMod >= 0) trainzConsistAdd(g_app.selectedMod); return; }
+            if (inRect({bx + 88*u, 44*u, 82*u, 22*u}, x, y)) { trainzConsistPop(); return; }
+            if (inRect({bx + 176*u, 44*u, 82*u, 22*u}, x, y)) { trainzToggleConsistView(); return; }
+            if (inRect({bx + 264*u, 44*u, 82*u, 22*u}, x, y)) { trainzConsistReset(); return; }
             if (inRect({m.w - 224*u, m.h - 48*u, 94*u, 28*u}, x, y)) { g_app.headlightOn = !g_app.headlightOn; return; }
             if (inRect({m.w - 120*u, m.h - 48*u, 96*u, 28*u}, x, y)) { g_app.screen = SCR_MENU; return; }
             return;
@@ -612,7 +628,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         if (i0 >= 0 && i1 >= 0) {
             float d = std::hypot(xs[i0]-xs[i1], ys[i0]-ys[i1]);
             if (g_pinchDist > 0) {
-                if (g_app.screen == SCR_RAILYARD) g_app.ryDist = std::clamp(g_app.ryDist + (g_pinchDist - d)*0.04f, 9.0f, 44.0f);
+                if (g_app.screen == SCR_RAILYARD) g_app.ryDist = std::clamp(g_app.ryDist + (g_pinchDist - d)*0.04f, 9.0f, 140.0f);
                 else g_app.dist = std::clamp(g_app.dist + (g_pinchDist - d)*0.04f, 6.0f, 52.0f);
             }
             g_pinchDist = d;
