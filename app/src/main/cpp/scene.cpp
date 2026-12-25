@@ -727,13 +727,21 @@ int drvToggleSwitchById(int id, int* outIdx, int* outCnt, int* outNb) {
     auto br = svGetBr(g_app.sv, id);
     int n = (int)br.size();
     if (n < 3) return -1;
-    int nb = svToggleSwitch(g_app.sv, id);
-    int k = ((svGetSw(g_app.sv, id) % n) + n) % n;
-    if (outIdx) *outIdx = k;
-    if (outCnt) *outCnt = n;
+    int oldActBi = 0, oldEff = 0, effCnt = 0, trunkBi = -1, oldS = -1, oldNb = -1;
+    svSwitchDisplayState(g_app.sv, id, oldActBi, oldEff, effCnt, trunkBi, oldS, oldNb);
+    int newActBi = oldActBi, newEff = oldEff, newS = oldS, nb = oldNb;
+    for (int t = 0; t < n; ++t) {
+        nb = svToggleSwitch(g_app.sv, id);
+        int rawBi = ((svGetSw(g_app.sv, id) % n) + n) % n;
+        svSwitchDisplayState(g_app.sv, id, newActBi, newEff, effCnt, trunkBi, newS, nb);
+        if (rawBi != trunkBi && newActBi != oldActBi) break;
+    }
+    if (outIdx) *outIdx = newEff;
+    if (outCnt) *outCnt = effCnt;
     if (outNb) *outNb = nb;
     char msg[80];
-    std::snprintf(msg, sizeof(msg), "WESEL #%d -> cabang %d/%d (#%d)", id, k + 1, n, nb);
+    if (effCnt == 2) std::snprintf(msg, sizeof(msg), "WESEL #%d -> %s (ke #%d)", id, newEff == 0 ? "LURUS" : "BELOK", nb);
+    else std::snprintf(msg, sizeof(msg), "WESEL #%d -> cabang %d/%d (#%d)", id, newEff + 1, effCnt, nb);
     drvSetToast(msg);
     return id;
 }
@@ -950,8 +958,9 @@ void sceneRenderFrame(float dt) {
             if (cw > 0.25f) {
                 float nx = cx / cw, ny = cy / cw;
                 if (nx >= -0.98f && nx <= 0.98f && ny >= -0.98f && ny <= 0.98f) {
-                    int k = ((svGetSw(g_app.sv, n.id) % cnt) + cnt) % cnt;
-                    g_swMarkers.push_back({n.id, k, cnt, br[k].nb, nx*0.5f+0.5f, 0.5f-ny*0.5f, std::hypot(n.x-pX, n.z-pZ)});
+                    int actBi=0, effIdx=0, effCnt=cnt, trunkBi=-1, actS=-1, actNb=-1;
+                    svSwitchDisplayState(g_app.sv, n.id, actBi, effIdx, effCnt, trunkBi, actS, actNb);
+                    g_swMarkers.push_back({n.id, effIdx, effCnt, actNb, nx*0.5f+0.5f, 0.5f-ny*0.5f, std::hypot(n.x-pX, n.z-pZ)});
                 }
             }
         }
@@ -1022,14 +1031,16 @@ void sceneRenderFrame(float dt) {
             for (const auto& n : g_app.sv.nodes) {
                 auto br = svGetBr(g_app.sv, n.id); int cnt = (int)br.size();
                 if (cnt < 3 || std::hypot(n.x-pX, n.z-pZ) > 260.f) continue;
-                int act = ((svGetSw(g_app.sv, n.id) % cnt) + cnt) % cnt;
+                int actBi=0, effIdx=0, effCnt=cnt, trunkBi=-1, actS=-1, actNb=-1;
+                svSwitchDisplayState(g_app.sv, n.id, actBi, effIdx, effCnt, trunkBi, actS, actNb);
                 for (int bi = 0; bi < cnt; ++bi) {
+                    if (bi == trunkBi) continue;
                     const auto& sgt = g_app.sv.segs[br[bi].s];
                     int ia = svNFind(g_app.sv.nodes, sgt.a), ib = svNFind(g_app.sv.nodes, sgt.b);
                     if (ia < 0 || ib < 0) continue;
                     float cl0 = std::hypot(g_app.sv.nodes[ib].x-g_app.sv.nodes[ia].x, g_app.sv.nodes[ib].z-g_app.sv.nodes[ia].z);
-                    bool isAct = (bi == act);
-                    float dt = std::min(0.45f, (isAct ? 5.6f : 3.4f) / std::max(5.f, cl0));
+                    bool isAct = (bi == actBi);
+                    float dt = std::min(0.48f, (isAct ? 7.0f : 4.2f) / std::max(5.f, cl0));
                     float tt = (sgt.a == n.id) ? dt : (1.f - dt);
                     float ax = n.x, az = n.z, fx = 0, fz = 1, cl = 0;
                     svEvalG(g_app.sv.nodes, g_app.sv.segs, sgt, tt, ax, az, fx, fz, cl);
@@ -1037,13 +1048,13 @@ void sceneRenderFrame(float dt) {
                     if (L < 0.15f) continue;
                     float sx = dx/L, sz = dz/L, mx = (n.x+ax)*0.5f, mz = (n.z+az)*0.5f;
                     if (isAct) {
-                        drawMesh(true, g_cube, matSegBox(mx, n.y+0.54f, mz, sx, sz, 0.36f, 0.16f, L), 0.16f, 1.0f, 0.46f, 0.4f, 0, 2.3f);
-                        drawMesh(true, g_sphere, matBox(ax, n.y+0.70f, az, 0.46f, 0.46f, 0.46f), 0.25f, 1.0f, 0.50f, 0.6f, 0, 2.5f);
-                        drawMesh(true, g_cyl, matBox(n.x-sz*2.5f, n.y+1.0f, n.z+sx*2.5f, 0.12f, 2.0f, 0.12f), 0.32f, 0.34f, 0.38f, 0.4f);
-                        int odd = act & 1;
-                        drawMesh(true, g_cube, matBox(n.x-sz*2.5f, n.y+2.1f, n.z+sx*2.5f, 0.62f, 0.62f, 0.62f), odd?1.f:0.16f, odd?0.74f:1.f, 0.16f, 0.5f, 0, 2.2f);
+                        drawMesh(true, g_cube, matSegBox(mx, n.y+0.58f, mz, sx, sz, 0.44f, 0.18f, L), 0.12f, 1.0f, 0.42f, 0.4f, 0, 2.5f);
+                        drawMesh(true, g_sphere, matBox(ax, n.y+0.78f, az, 0.60f, 0.60f, 0.60f), 0.22f, 1.0f, 0.48f, 0.6f, 0, 2.7f);
+                        drawMesh(true, g_cyl, matBox(n.x-sz*2.6f, n.y+1.15f, n.z+sx*2.6f, 0.14f, 2.3f, 0.14f), 0.30f, 0.32f, 0.36f, 0.4f);
+                        bool alt = (effIdx & 1) != 0;
+                        drawMesh(true, g_cube, matBox(n.x-sz*2.6f, n.y+2.45f, n.z+sx*2.6f, 0.78f, 0.78f, 0.78f), alt?1.f:0.12f, alt?0.72f:1.f, 0.14f, 0.5f, 0, 2.4f);
                     } else {
-                        drawMesh(true, g_cube, matSegBox(mx, n.y+0.48f, mz, sx, sz, 0.22f, 0.10f, L), 0.96f, 0.22f, 0.20f, 0.35f, 0, 1.6f);
+                        drawMesh(true, g_cube, matSegBox(mx, n.y+0.48f, mz, sx, sz, 0.28f, 0.12f, L), 0.98f, 0.18f, 0.16f, 0.35f, 0, 1.9f);
                     }
                 }
             }

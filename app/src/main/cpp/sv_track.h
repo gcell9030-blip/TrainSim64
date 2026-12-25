@@ -28,26 +28,64 @@ inline bool svTrackEval(const SurveyorState& sv, SvTrackPos& p) {
     p.fx = p.dir >= 0 ? fx : -fx; p.fz = p.dir >= 0 ? fz : -fz;
     return true;
 }
+inline bool svSegOutDir(const SurveyorState& sv, int nid, int segIdx, float& ox, float& oz) {
+    if (segIdx < 0 || segIdx >= (int)sv.segs.size()) return false;
+    int ni = svNFind(sv.nodes, nid); if (ni < 0) return false;
+    const auto& sg = sv.segs[segIdx]; bool fromA = (sg.a == nid);
+    float x1 = 0, z1 = 0, fx = 0, fz = 1, cl = 0;
+    if (!svEvalG(sv.nodes, sv.segs, sg, fromA ? 0.12f : 0.88f, x1, z1, fx, fz, cl)) return false;
+    float dx = x1 - sv.nodes[ni].x, dz = z1 - sv.nodes[ni].z, l = std::hypot(dx, dz);
+    if (l > 0.05f) { ox = dx / l; oz = dz / l; return true; }
+    float s = fromA ? 1.0f : -1.0f; ox = fx * s; oz = fz * s; return true;
+}
+inline bool svSwitchDisplayState(const SurveyorState& sv, int nid, int& outActBi, int& outEffIdx, int& outEffCnt, int& outTrunkBi, int& outActSeg, int& outActNb) {
+    auto br = svGetBr(sv, nid); int cnt = (int)br.size();
+    outActBi = 0; outEffIdx = 0; outEffCnt = cnt; outTrunkBi = -1; outActSeg = -1; outActNb = -1;
+    if (cnt < 3) return false;
+    int rawBi = ((svGetSw(sv, nid) % cnt) + cnt) % cnt;
+    if (cnt == 3) {
+        float ox[3] = {0,0,0}, oz[3] = {0,0,0};
+        if (svSegOutDir(sv, nid, br[0].s, ox[0], oz[0]) &&
+            svSegOutDir(sv, nid, br[1].s, ox[1], oz[1]) &&
+            svSegOutDir(sv, nid, br[2].s, ox[2], oz[2])) {
+            float d01 = ox[0]*ox[1] + oz[0]*oz[1];
+            float d02 = ox[0]*ox[2] + oz[0]*oz[2];
+            float d12 = ox[1]*ox[2] + oz[1]*oz[2];
+            if (d12 >= d01 && d12 >= d02) outTrunkBi = 0;
+            else if (d02 >= d01 && d02 >= d12) outTrunkBi = 1;
+            else outTrunkBi = 2;
+            int b1 = (outTrunkBi == 0) ? 1 : 0;
+            int b2 = (outTrunkBi == 2) ? 1 : 2;
+            float dt1 = ox[outTrunkBi]*ox[b1] + oz[outTrunkBi]*oz[b1];
+            float dt2 = ox[outTrunkBi]*ox[b2] + oz[outTrunkBi]*oz[b2];
+            int straightBi = (dt1 <= dt2) ? b1 : b2;
+            int divBi = (straightBi == b1) ? b2 : b1;
+            outActBi = (rawBi == outTrunkBi) ? straightBi : rawBi;
+            outEffIdx = (outActBi == straightBi) ? 0 : 1;
+            outEffCnt = 2;
+            outActSeg = br[outActBi].s;
+            outActNb = br[outActBi].nb;
+            return true;
+        }
+    }
+    outActBi = rawBi; outEffIdx = rawBi; outEffCnt = cnt;
+    outActSeg = br[rawBi].s; outActNb = br[rawBi].nb;
+    return true;
+}
 inline int svNextSegAtNode(const SurveyorState& sv, int nid, int prevSeg, float inFx, float inFz) {
     auto br = svGetBr(sv, nid); if (br.size() <= 1) return -1;
     if (br.size() == 2) return (br[0].s == prevSeg) ? br[1].s : br[0].s;
-    int ni = svNFind(sv.nodes, nid); if (ni < 0) return -1;
-    int actS = -1, actNb = -1;
-    if (svActiveSwitch(sv, nid, actS, actNb) && actS != prevSeg) {
-        int oi = svNFind(sv.nodes, actNb);
-        if (oi >= 0) {
-            float dx = sv.nodes[oi].x - sv.nodes[ni].x, dz = sv.nodes[oi].z - sv.nodes[ni].z;
-            float l = std::hypot(dx, dz);
-            if (l > 0.05f && (dx/l)*inFx + (dz/l)*inFz > -0.25f) return actS;
-        }
+    int actBi = 0, effIdx = 0, effCnt = 0, trunkBi = -1, actS = -1, actNb = -1;
+    if (svSwitchDisplayState(sv, nid, actBi, effIdx, effCnt, trunkBi, actS, actNb) && actS != prevSeg) {
+        float ox = 0, oz = 0;
+        if (svSegOutDir(sv, nid, actS, ox, oz) && ox*inFx + oz*inFz > -0.25f) return actS;
     }
     int bestS = -1; float bestDot = -0.25f;
     for (const auto& b : br) {
         if (b.s == prevSeg) continue;
-        int oi = svNFind(sv.nodes, b.nb); if (oi < 0) continue;
-        float dx = sv.nodes[oi].x - sv.nodes[ni].x, dz = sv.nodes[oi].z - sv.nodes[ni].z;
-        float l = std::hypot(dx, dz); if (l < 0.05f) continue;
-        float d = (dx/l)*inFx + (dz/l)*inFz;
+        float ox = 0, oz = 0;
+        if (!svSegOutDir(sv, nid, b.s, ox, oz)) continue;
+        float d = ox*inFx + oz*inFz;
         if (d > bestDot) { bestDot = d; bestS = b.s; }
     }
     return bestS;

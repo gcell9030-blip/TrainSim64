@@ -496,10 +496,10 @@ void drawDriveHud(const Metrics& m) {
             if (sy < 44*u || sy > m.h - 46*u || sx < 44*u || sx > m.w - 44*u) continue;
             if (sx > m.panelLeft - 24*u && sy > m.trackTop - 52*u) continue;
             bool alt = (mks[i].idx & 1) != 0;
-            float bw = 72*u, bh = 22*u;
+            float bw = 86*u, bh = 24*u;
             uiRRect(sx-bw*0.5f, sy-bh*0.5f, bw, bh, 6*u, alt?0.36f:0.06f, alt?0.20f:0.30f, alt?0.04f:0.16f, 0.90f);
             uiRRect(sx-bw*0.5f, sy-bh*0.5f, bw, bh, 6*u, alt?1.0f:0.24f, alt?0.78f:0.98f, alt?0.18f:0.56f, 0.96f, 1.2f*u);
-            char sb[24]; std::snprintf(sb, sizeof(sb), "#%d %d/%d", mks[i].id, mks[i].idx+1, mks[i].cnt);
+            char sb[24]; if (mks[i].cnt == 2) std::snprintf(sb, sizeof(sb), "#%d %s", mks[i].id, mks[i].idx==0?"LURUS":"BELOK"); else std::snprintf(sb, sizeof(sb), "#%d %d/%d", mks[i].id, mks[i].idx+1, mks[i].cnt);
             uiText(sb, sx, sy, 8.2f*u, 1, true, 1,1,1,1, false);
         }
     }
@@ -1350,6 +1350,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 }
             }
             else if (g_app.camMode == 1) { g_app.cabYaw = g_app.cabYaw - dx*0.0035f; g_app.cabPitch = std::clamp(g_app.cabPitch - dy*0.003f, -1.48f, 1.48f); }
+            else if (g_app.camMode == 3) { drvFreeCamLook(-dx*0.0045f, -dy*0.0038f); }
             else { g_app.yaw -= dx*0.006f; g_app.pitch = std::clamp(g_app.pitch + dy*0.005f, 0.06f, 1.35f); }
         }
         return;

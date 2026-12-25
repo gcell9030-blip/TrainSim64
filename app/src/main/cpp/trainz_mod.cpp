@@ -1970,7 +1970,7 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
             }
         }
         if(g_sim.headlightOn&&!g_cur.coronas.empty()){ glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUniform1i(uFxAdd,1);
-            for(const auto& ci:g_cur.coronas){ float fzS=ci.isFront?-1.0f:1.0f; float wp[3]={ci.pos[0],ci.pos[1]+0.38f+yOff,ci.pos[2]+tz};
+            for(const auto& ci:g_cur.coronas){ float fzS=ci.isFront?-1.0f:1.0f; float lx=g_cur.flip180?-ci.pos[0]:ci.pos[0], lz=g_cur.flip180?-ci.pos[2]:ci.pos[2]; float wp[3]={lx,ci.pos[1]+0.38f+yOff,lz+tz}; if(g_poseOn){float rx=-g_pose.fz,rz=g_pose.fx,bx=-g_pose.fx,bz=-g_pose.fz; wp[0]=rx*lx+bx*lz+g_pose.x; wp[1]=ci.pos[1]+0.38f+yOff+g_pose.y; wp[2]=rz*lx+bz*lz+g_pose.z;}
                 float dx=cam[0]-wp[0],dy=cam[1]-wp[1],dz=cam[2]-wp[2],d2=dx*dx+dy*dy+dz*dz; if(d2<0.45f) continue;
                 float dl=std::sqrt(d2); wp[0]+=dx/dl*0.06f; wp[1]+=dy/dl*0.04f; wp[2]+=dz/dl*0.06f;
                 float fdot=(dz*fzS)/dl; if(ci.directional && fdot<-0.45f) continue;
