@@ -15,6 +15,8 @@ int g_curRw = 0, g_curRh = 0, g_curAa = -1;
 bool g_msaaActive = false;
 
 GLuint g_shadowProg = 0, g_skyProg = 0, g_mainProg = 0, g_postProg = 0;
+GLint g_uGrS=-1,g_uGrV=-1,g_uGrC=-1;
+float g_grX=0.5f,g_grY=0.7f,g_grV=0,g_grR=1,g_grG=0.88f,g_grB=0.68f;
 GLint uShLS = -1, uShModel = -1;
 GLint uSkySun = -1, uSkyFwd = -1, uSkyRight = -1, uSkyUp = -1, uSkyTan = -1, uSkyAsp = -1, uSkyHor = -1, uSkyZen = -1;
 GLint uVP = -1, uModel = -1, uLS = -1, uCol = -1, uSun = -1, uCam = -1;
@@ -48,9 +50,13 @@ vec3 aces(vec3 x) { return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 
 void main() {
     vec3 dir = normalize(uCamForward + vNdc.x * uAspect * uTanHalfFov * uCamRight + vNdc.y * uTanHalfFov * uCamUp);
     float h = clamp(dir.y, 0.0, 1.0);
-    vec3 sky = mix(toLin(uSkyHor), toLin(uSkyZen), pow(max(h, 0.0001), 0.48));
+    vec3 sky = mix(toLin(uSkyHor), toLin(uSkyZen), pow(max(h,0.0001), 0.46));
+    sky += toLin(uSkyHor) * exp(-max(h,0.0) * 7.5) * 0.42;
     float sd = max(dot(dir, normalize(uSunDir)), 0.0001);
-    sky += vec3(1.4, 1.2, 0.85) * pow(sd, 240.0) * 1.8 + vec3(0.85, 0.72, 0.50) * pow(sd, 10.0) * 0.14;
+    float _s = max(sd, 0.0001);
+    sky += vec3(2.4,1.9,1.35)*pow(_s,420.0)*3.0
+         + vec3(1.25,0.92,0.58)*pow(_s,36.0)*0.62
+         + vec3(0.95,0.72,0.48)*pow(_s,5.5)*0.30;
     fragColor = vec4(pow(max(aces(sky), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
 }
 )";
@@ -155,8 +161,18 @@ void main() {
         }
     }
     if (uStudioMode == 0) {
+                vec3 _vd=normalize(uCamPos-vWorldPos),_sd=normalize(uSunDir);
+        vec3 _nn=vec3(0.0,1.0,0.0),_sc=toLin(uSunCol),_hc=toLin(uFogCol);
+        float _fr=pow(max(1.0-max(dot(_nn,_vd),0.0),0.0001),4.0);
+        float _nh=max(dot(_nn,normalize(_sd+_vd)),0.0001);
+        float _g1=pow(_nh,96.0)*0.95+pow(_nh,14.0)*0.14;
+        float _sh=smoothstep(0.03,0.35,dot(col,vec3(0.3,0.59,0.11)))*0.32+0.08;
+        vec3 _sr=mix(_hc,_hc*vec3(0.62,0.8,1.25),max(_nn.y,0.0));
+        col+=_sr*_fr*_sh+_sc*_g1*(_sh+0.15);
+        float _ms=pow(max(dot(-_vd,_sd),0.0001),5.0);
+        vec3 _fc=mix(_hc,_sc*1.18,_ms*0.62);
         float fog = clamp(1.0 - exp(-length(uCamPos - vWorldPos) * uFogDensity), 0.0, 1.0);
-        col = mix(col, toLin(uFogCol), fog);
+        col=mix(col,_fc,fog);
     }
     fragColor = vec4(pow(max(aces(col), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
 }
@@ -172,28 +188,29 @@ void main() {
 )";
 const char* kPostFS = R"(#version 300 es
 precision highp float;
-uniform sampler2D uSceneTex; uniform vec2 uInvRes; uniform int uFxaa;
-in vec2 vUv; out vec4 fragColor;
-float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-void main() {
-    vec3 m = texture(uSceneTex, vUv).rgb;
-    if (uFxaa == 0) { fragColor = vec4(m, 1.0); return; }
-    vec3 nw = texture(uSceneTex, vUv + vec2(-1.0, -1.0) * uInvRes).rgb;
-    vec3 ne = texture(uSceneTex, vUv + vec2( 1.0, -1.0) * uInvRes).rgb;
-    vec3 sw = texture(uSceneTex, vUv + vec2(-1.0,  1.0) * uInvRes).rgb;
-    vec3 se = texture(uSceneTex, vUv + vec2( 1.0,  1.0) * uInvRes).rgb;
-    float lM = luma(m), lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
-    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
-    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-    if ((lMax - lMin) < max(0.0312, lMax * 0.125)) { fragColor = vec4(m, 1.0); return; }
-    vec2 d = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
-    float dr = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
-    d = clamp(d * (1.0 / (min(abs(d.x), abs(d.y)) + dr)), vec2(-8.0), vec2(8.0)) * uInvRes;
-    vec3 a = 0.5 * (texture(uSceneTex, vUv + d * (1.0/3.0 - 0.5)).rgb + texture(uSceneTex, vUv + d * (2.0/3.0 - 0.5)).rgb);
-    vec3 b = a * 0.5 + 0.25 * (texture(uSceneTex, vUv - d * 0.5).rgb + texture(uSceneTex, vUv + d * 0.5).rgb);
-    float lB = luma(b);
-    fragColor = vec4((lB < lMin || lB > lMax) ? a : b, 1.0);
-}
+in vec2 vUv;out vec4 fragColor;
+uniform sampler2D uSceneTex;uniform vec2 uGrSun;uniform float uGrVis;uniform vec3 uGrCol;
+vec3 l2(vec3 c){return c*c;} vec3 g2(vec3 c){return sqrt(clamp(c,0.0,1.0));}
+void main(){
+vec3 b=l2(texture(uSceneTex,vUv).rgb);
+vec2 tx=1.0/max(vec2(textureSize(uSceneTex,0)),vec2(1.0));
+float ign=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(0.0671,0.0058))));
+vec2 dv=uGrSun-vUv;float dl=length(dv);
+vec2 dr=(dl>0.001?dv/dl:vec2(0.0))*min(dl,1.15)*(0.88/12.0);
+vec2 q=vUv+dr*ign;vec3 ry=vec3(0.0);float wt=1.0;
+if(uGrVis>0.01){for(int i=0;i<12;++i){vec3 sc=texture(uSceneTex,clamp(q,0.002,0.998)).rgb;
+ry+=l2(sc)*smoothstep(0.68,0.95,dot(sc,vec3(0.3,0.59,0.11)))*wt;q+=dr;wt*=0.87;}
+ry*=(uGrVis/5.4);}
+vec2 o1=tx*2.8,o2=tx*7.0;
+vec3 bs=(texture(uSceneTex,clamp(vUv+o1,0.002,0.998)).rgb+texture(uSceneTex,clamp(vUv-o1,0.002,0.998)).rgb
++texture(uSceneTex,clamp(vUv+vec2(o1.x,-o1.y),0.002,0.998)).rgb+texture(uSceneTex,clamp(vUv+vec2(-o1.x,o1.y),0.002,0.998)).rgb
++texture(uSceneTex,clamp(vUv+o2,0.002,0.998)).rgb+texture(uSceneTex,clamp(vUv-o2,0.002,0.998)).rgb)*0.1667;
+vec3 bl=l2(bs)*smoothstep(0.56,0.95,dot(bs,vec3(0.3,0.59,0.11)))*0.58;
+float hl=pow(max(1.0-dl*0.85,0.0001),4.0)*uGrVis*0.16;
+vec3 c=max(b+ry*uGrCol+bl+uGrCol*hl,vec3(0.0));
+c=mix(c,c*c*(3.0-2.0*c),0.22);
+c=mix(c*vec3(0.93,0.97,1.06),c*vec3(1.06,1.0,0.91),smoothstep(0.18,0.78,dot(c,vec3(0.3,0.59,0.11))));
+vec2 e=vUv-0.5;c*=1.0-dot(e,e)*0.36;fragColor=vec4(g2(c),1.0);}
 )";
 
 void pushV(std::vector<float>& v, float x, float y, float z, float nx, float ny, float nz) {
@@ -619,7 +636,7 @@ void sceneInit() {
     uPat = glGetUniformLocation(g_mainProg, "uPattern"); uEm = glGetUniformLocation(g_mainProg, "uEmissive");
     uFogD = glGetUniformLocation(g_mainProg, "uFogDensity"); uShMode = glGetUniformLocation(g_mainProg, "uShadowMode");
     uStudio = glGetUniformLocation(g_mainProg, "uStudioMode"); uShMap = glGetUniformLocation(g_mainProg, "uShadowMap"); uSunCol = glGetUniformLocation(g_mainProg, "uSunCol"); uFogCol = glGetUniformLocation(g_mainProg, "uFogCol"); uHLOn=glGetUniformLocation(g_mainProg,"uHLOn"); uHLPos=glGetUniformLocation(g_mainProg,"uHLPos"); uHLDir=glGetUniformLocation(g_mainProg,"uHLDir");
-    g_postProg = linkProgram(kPostVS, kPostFS); uPostTex = glGetUniformLocation(g_postProg, "uSceneTex");
+    g_postProg = linkProgram(kPostVS, kPostFS); g_uGrS=glGetUniformLocation(g_postProg,"uGrSun"); g_uGrV=glGetUniformLocation(g_postProg,"uGrVis"); g_uGrC=glGetUniformLocation(g_postProg,"uGrCol"); uPostTex = glGetUniformLocation(g_postProg, "uSceneTex");
     uPostInv = glGetUniformLocation(g_postProg, "uInvRes"); uPostFxaa = glGetUniformLocation(g_postProg, "uFxaa");
     g_curShadowSize = -1; g_curRw = -1;
 }
@@ -649,6 +666,7 @@ void sceneRenderFrame(float dt) {
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, g_msaaActive ? g_msaaFbo : g_sceneFbo);
+    g_grV=0.0f;
     glViewport(0, 0, rw, rh);
     if (studio) glClearColor(1.0f, 1.0f, 1.0f, 1.0f); else glClearColor(0.55f, 0.72f, 0.90f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -710,6 +728,7 @@ void sceneRenderFrame(float dt) {
         glUniform3f(uSkyRight, camRight.x, camRight.y, camRight.z); glUniform3f(uSkyUp, camUp.x, camUp.y, camUp.z);
         glUniform1f(uSkyTan, std::tan(fovRad * 0.5f)); glUniform1f(uSkyAsp, aspect);
         glUniform3f(uSkyHor, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]); glUniform3f(uSkyZen, rt.skyZen[0], rt.skyZen[1], rt.skyZen[2]);
+        {float _sx=(sunDir.x),_sy=(sunDir.y),_sz=(sunDir.z),_fx=(camFwd.x),_fy=(camFwd.y),_fz=(camFwd.z),_rx=(camRight.x),_ry=(camRight.y),_rz=(camRight.z),_ux=(camUp.x),_uy=(camUp.y),_uz=(camUp.z),_zf=_sx*_fx+_sy*_fy+_sz*_fz;if(_zf>0.05f){float _nx=(_sx*_rx+_sy*_ry+_sz*_rz)/(_zf*(aspect)*(std::tan(fovRad * 0.5f));float _ny=(_sx*_ux+_sy*_uy+_sz*_uz)/(_zf*(std::tan(fovRad * 0.5f));float _ed=std::max(std::abs(_nx)-1.f,std::abs(_ny)-1.f);g_grX=_nx*0.5f+0.5f;g_grY=_ny*0.5f+0.5f;g_grV=std::clamp(_zf*1.3f,0.f,1.f)*std::clamp(1.f-_ed*0.65f,0.f,1.f)*std::clamp((_sy+0.02f)*6.f,0.f,1.f);}g_grR=rt.sunCol[0];g_grG=rt.sunCol[1];g_grB=rt.sunCol[2];}
         glBindVertexArray(g_skyVao); glDrawArrays(GL_TRIANGLES, 0, 3);
         glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
     }
@@ -733,7 +752,7 @@ void sceneRenderFrame(float dt) {
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, g_app.width, g_app.height);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
-    glUseProgram(g_postProg);
+    glUseProgram(g_postProg); glUniform2f(g_uGrS,g_grX,g_grY); glUniform1f(g_uGrV,g_grV); glUniform3f(g_uGrC,g_grR,g_grG,g_grB);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_sceneTex); glUniform1i(uPostTex, 0);
     glUniform2f(uPostInv, 1.0f / static_cast<float>(rw), 1.0f / static_cast<float>(rh));
     glUniform1i(uPostFxaa, (!surveyor && (g_app.cfg.aaMode == 1 || (g_app.cfg.aaMode == 2 && !g_msaaActive))) ? 1 : 0);
