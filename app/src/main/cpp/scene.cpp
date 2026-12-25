@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "sv_io.h"
 #include <unordered_map>
 #include "trainz_mod.h"
 #include <vector>
@@ -810,29 +811,47 @@ void sceneRenderFrame(float dt) {
     glUniform3f(uSunCol, rt.sunCol[0], rt.sunCol[1], rt.sunCol[2]); glUniform3f(uFogCol, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
     bool hlFwd=(g_app.leverVal[0]!=0); glUniform1i(uHLOn,(!studio&&!surveyor&&g_app.headlightOn)?1:0); glUniform3f(uHLPos,0.0f,2.85f,tz+(hlFwd?-6.2f:6.2f)); glUniform3f(uHLDir,0.0f,-0.08f,hlFwd?-1.0f:1.0f);
+    auto drawSvObjs = [&](bool hiSel) {
+        svEnsureRouteLoaded(g_app.sv, std::clamp(g_app.selectedRoute, 0, kRouteCount - 1));
+        if (g_app.sv.objs.empty()) return;
+        const auto& assets = sceneryGetAssets();
+        if (assets.empty()) return;
+        static uint64_t sHash = 0; static size_t sCnt = 0;
+        static std::unordered_map<std::string, int> aMap;
+        uint64_t h = 1469598103934665603ULL;
+        for (const auto& a : assets) {
+            for (unsigned char c : a.name) h = (h ^ c) * 1099511628211ULL;
+            h = (h ^ 0xffULL) * 1099511628211ULL;
+        }
+        if (h != sHash || assets.size() != sCnt) {
+            aMap.clear(); aMap.reserve(assets.size());
+            for (size_t x = 0; x < assets.size(); ++x) aMap[assets[x].name] = (int)x;
+            sHash = h; sCnt = assets.size();
+        }
+        static std::vector<SceneryInstDraw> batch;
+        batch.clear(); batch.reserve(g_app.sv.objs.size());
+        for (const auto& o : g_app.sv.objs) {
+            auto it = aMap.find(o.name);
+            if (it == aMap.end()) continue;
+            batch.push_back({it->second, o.x, o.y, o.z, o.yaw, o.scale, hiSel && o.id == g_app.sv.selObj});
+        }
+        if (!batch.empty())
+            sceneryDrawBatch(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
+                rt.sunCol, rt.skyHor, fogD, batch.data(), (int)batch.size());
+    };
     if (studio) {
         dBox(true, 0, -0.02f, 0, 80.0f, 0.04f, 80.0f, 1, 1, 1, 0.0f, 3);
         { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
     } else if (surveyor) {
         drawSurveyorWorld();
-        if (!g_app.sv.objs.empty()) {
-            const auto& assets = sceneryGetAssets();
-            if (!assets.empty()) {
-                std::unordered_map<std::string, int> aMap;
-                aMap.reserve(assets.size());
-                for (size_t i = 0; i < assets.size(); ++i) aMap[assets[i].name] = (int)i;
-                std::vector<SceneryInstDraw> batch;
-                batch.reserve(g_app.sv.objs.size());
-                for (const auto& o : g_app.sv.objs) {
-                    auto it = aMap.find(o.name);
-                    if (it == aMap.end()) continue;
-                    batch.push_back({it->second, o.x, o.y, o.z, o.yaw, o.scale, o.id == g_app.sv.selObj});
-                }
-                if (!batch.empty())
-                    sceneryDrawBatch(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, batch.data(), (int)batch.size());
-            }
-        }
-    } else { drawWorld(true, tz); if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz); }
+        drawSvObjs(true);
+    } else {
+        drawWorld(true, tz);
+        if (g_app.selectedMod >= 0)
+            trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
+                rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz);
+        drawSvObjs(false);
+    }
 
     if (g_msaaActive) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, g_msaaFbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_sceneFbo);
