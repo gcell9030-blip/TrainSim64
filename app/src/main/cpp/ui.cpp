@@ -344,8 +344,6 @@ void drawOptions(const Metrics& m) {
     uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 11.2f*u, 1, true, 1, 1, 1, 1);
 }
 
-extern int drvAheadSwitch(float* outDist);
-extern int drvToggleAheadSwitch(int* outNb);
 void drawDriveHud(const Metrics& m) {
     float u = m.u;
     uiGradV(0, 0, m.w, 38*u, 0.02f, 0.03f, 0.06f, 0.52f, 0.0f);

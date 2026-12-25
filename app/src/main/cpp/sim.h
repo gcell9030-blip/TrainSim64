@@ -317,3 +317,5 @@ void uiUploadFont(const unsigned char* alpha, int w, int h, const float* advance
 void uiDraw();
 void uiProcessTouch(int action, int actionIdx, int count, const int* ids, const float* xs, const float* ys);
 bool uiHandleBack();
+int drvAheadSwitch(float* outDist);
+int drvToggleAheadSwitch(int* outNb);
