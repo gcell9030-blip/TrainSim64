@@ -1,4 +1,5 @@
 #include "sim.h"
+#include <unordered_map>
 #include "trainz_mod.h"
 #include <vector>
 
@@ -558,6 +559,16 @@ void drawSurveyorWorld() {
     for (const auto& n : sv.spNodes) { if (std::hypot(n.x-sv.camX,n.z-sv.camZ)>460.f) continue;
         bool sel=(n.id==sv.spSelNode); float rad=rb*(sel?1.0f:0.78f);
         drawMesh(true,g_ring,matBox(n.x,0.40f,n.z,rad,1.f,rad),sel?1.f:0.22f,sel?0.82f:0.88f,sel?0.20f:1.f,0.5f,0,sel?2.f:1.1f); }
+    if (sv.selObj >= 0) {
+        int oi = svOFind(sv.objs, sv.selObj);
+        if (oi >= 0) {
+            const auto& o = sv.objs[oi];
+            float rad = std::clamp(sv.dist * 0.032f, 2.2f, 5.2f);
+            drawMesh(true, g_ring, matBox(o.x, 0.25f, o.z, rad, 1.f, rad), 1.f, 0.78f, 0.18f, 0.5f, 0, 2.0f);
+            float fx = std::sin(o.yaw), fz = std::cos(o.yaw);
+            drawMesh(true, g_cube, matSegBox(o.x + fx*rad*0.55f, 0.30f, o.z + fz*rad*0.55f, fx, fz, 0.24f, 0.12f, rad*0.9f), 1.f, 0.88f, 0.24f, 0.5f, 0, 2.2f);
+        }
+    }
     if (sv.dragging) {
         const auto& ns=sv.dragIsSpline?sv.spNodes:sv.nodes; const auto& ss=sv.dragIsSpline?sv.spSegs:sv.segs;
         float clen=std::hypot(sv.dragX1-sv.dragX0,sv.dragZ1-sv.dragZ0); float gr=sv.dragIsSpline?0.24f:1.f, gg=sv.dragIsSpline?0.90f:0.78f, gb=sv.dragIsSpline?1.f:0.18f;
@@ -570,8 +581,8 @@ void drawSurveyorWorld() {
                     if(sv.dragIsSpline) drawMesh(true,g_cube,matSegBox(mx,0.36f,mz,sx,sz,0.45f,0.14f,L+0.25f),gr,gg,gb,0.4f,0,2.0f);
                     else { drawMesh(true,g_cube,matSegBox(mx-sz*0.5335f,0.36f,mz+sx*0.5335f,sx,sz,0.16f,0.16f,L+0.25f),gr,gg,gb,0.4f,0,2.0f); drawMesh(true,g_cube,matSegBox(mx+sz*0.5335f,0.36f,mz-sx*0.5335f,sx,sz,0.16f,0.16f,L+0.25f),gr,gg,gb,0.4f,0,2.0f); } } x0=x1;z0=z1; } }
     } else if (sv.hasCursor) {
-        static const float kTC[5][3]={{0.30f,0.72f,1.f},{0.98f,0.80f,0.24f},{0.26f,0.90f,0.56f},{0.24f,0.90f,1.f},{0.96f,0.28f,0.26f}};
-        int ti=std::clamp(sv.tool,0,4); float r=kTC[ti][0],g=kTC[ti][1],b=kTC[ti][2];
+        static const float kTC[6][3]={{0.30f,0.72f,1.f},{0.98f,0.80f,0.24f},{0.26f,0.90f,0.56f},{0.24f,0.90f,1.f},{0.96f,0.28f,0.26f},{0.74f,0.42f,0.96f}};
+        int ti=std::clamp(sv.tool,0,5); float r=kTC[ti][0],g=kTC[ti][1],b=kTC[ti][2];
         dBox(true,sv.cursorX,0.06f,sv.cursorZ,2.0f,0.08f,0.24f,r,g,b,0.5f,0,1.8f); dBox(true,sv.cursorX,0.06f,sv.cursorZ,0.24f,0.08f,2.0f,r,g,b,0.5f,0,1.8f);
         drawMesh(true,g_cyl,matBox(sv.cursorX,1.1f,sv.cursorZ,0.12f,2.2f,0.12f),r,g,b,0.5f,0,1.2f); drawMesh(true,g_sphere,matBox(sv.cursorX,2.3f,sv.cursorZ,0.45f,0.45f,0.45f),r,g,b,0.8f,0,2.0f);
     }
@@ -804,6 +815,23 @@ void sceneRenderFrame(float dt) {
         { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
     } else if (surveyor) {
         drawSurveyorWorld();
+        if (!g_app.sv.objs.empty()) {
+            const auto& assets = sceneryGetAssets();
+            if (!assets.empty()) {
+                std::unordered_map<std::string, int> aMap;
+                aMap.reserve(assets.size());
+                for (size_t i = 0; i < assets.size(); ++i) aMap[assets[i].name] = (int)i;
+                std::vector<SceneryInstDraw> batch;
+                batch.reserve(g_app.sv.objs.size());
+                for (const auto& o : g_app.sv.objs) {
+                    auto it = aMap.find(o.name);
+                    if (it == aMap.end()) continue;
+                    batch.push_back({it->second, o.x, o.y, o.z, o.yaw, o.scale, o.id == g_app.sv.selObj});
+                }
+                if (!batch.empty())
+                    sceneryDrawBatch(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, batch.data(), (int)batch.size());
+            }
+        }
     } else { drawWorld(true, tz); if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz); }
 
     if (g_msaaActive) {

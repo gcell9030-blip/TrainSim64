@@ -1,5 +1,6 @@
 #pragma once
 #include <GLES3/gl3.h>
+#include <string>
 #include <android/log.h>
 #include <algorithm>
 #include <atomic>
@@ -86,19 +87,21 @@ enum SurveyorTool {
     SV_TRACK = 1,
     SV_JUNCTION = 2,
     SV_SCENERY = 3,
-    SV_DELETE = 4
+    SV_DELETE = 4,
+    SV_OBJ = 5
 };
 struct SvNode { int id = 0; float x = 0, y = 0, z = 0; };
 struct SvSeg { int a = 0, b = 0, style = 1; };
 struct SvSw { int id = 0, idx = 0; };
 struct SvBr { int s = -1, nb = -1; float a = 0; };
-struct SvUndoSnap { std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; std::vector<SvSw> swState; int nextId=1, spNextId=1, selNode=-1, selSeg=-1, spSelNode=-1, spSelSeg=-1; };
+struct SvObj { int id = 0; std::string name; float x = 0, y = 0, z = 0, yaw = 0, scale = 1.0f; };
+struct SvUndoSnap { std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; std::vector<SvSw> swState; std::vector<SvObj> objs; int nextId=1, spNextId=1, selNode=-1, selSeg=-1, spSelNode=-1, spSelSeg=-1, objNextId=1, selObj=-1; };
 struct SurveyorState {
     int tool=SV_SELECT, trackStyle=1, splineStyle=0, drawerTab=0, modPage=0;
     bool drawerOpen=false, hasCursor=false, camOrbit=false, showGrid=true, snapGrid=true, dirty=false, initialized=false, dragging=false, dragIsSpline=false;
-    int dragStartNode=-1, dragEndNode=-1, nextId=1, selNode=-1, selSeg=-1, spNextId=1, spSelNode=-1, spSelSeg=-1;
-    float dragX0=0, dragZ0=0, dragX1=0, dragZ1=0, camX=0, camZ=0, yaw=0.65f, pitch=0.72f, dist=68.f, cursorX=0, cursorZ=0;
-    std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; std::vector<SvSw> swState; std::vector<SvUndoSnap> undoStack;
+    int dragStartNode=-1, dragEndNode=-1, nextId=1, selNode=-1, selSeg=-1, spNextId=1, spSelNode=-1, spSelSeg=-1, objIdx=0, objPage=0, objNextId=1, selObj=-1;
+    float dragX0=0, dragZ0=0, dragX1=0, dragZ1=0, camX=0, camZ=0, yaw=0.65f, pitch=0.72f, dist=68.f, cursorX=0, cursorZ=0, objYaw=0;
+    std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; std::vector<SvSw> swState; std::vector<SvObj> objs; std::vector<SvUndoSnap> undoStack;
     char status[96] = "Mode Surveyor siap - Tekan & geser di REL / SPLINE";
 };
 inline void svEnsureStarter(SurveyorState& sv) {
@@ -164,8 +167,11 @@ inline bool svSegExists(const SurveyorState& sv,int a,int b){return svNSegEx(sv.
 inline bool svEvalSeg(const SurveyorState& sv,const SvSeg& sg,float t,float& x,float& z,float& fx,float& fz,float& cl){return svEvalG(sv.nodes,sv.segs,sg,t,x,z,fx,fz,cl);}
 inline int svNearestNode(const SurveyorState& sv,float px,float pz,float r){return svNNear(sv.nodes,px,pz,r);}
 inline int svNearestSeg(const SurveyorState& sv,float px,float pz,float r){return svSNear(sv.nodes,sv.segs,px,pz,r);}
-inline void svPushUndo(SurveyorState& sv){if(sv.undoStack.size()>=25)sv.undoStack.erase(sv.undoStack.begin());sv.undoStack.push_back({sv.nodes,sv.spNodes,sv.segs,sv.spSegs,sv.swState,sv.nextId,sv.spNextId,sv.selNode,sv.selSeg,sv.spSelNode,sv.spSelSeg});}
-inline bool svPopUndo(SurveyorState& sv){if(sv.undoStack.empty())return false;auto sn=std::move(sv.undoStack.back());sv.undoStack.pop_back();sv.nodes=std::move(sn.nodes);sv.spNodes=std::move(sn.spNodes);sv.segs=std::move(sn.segs);sv.spSegs=std::move(sn.spSegs);sv.swState=std::move(sn.swState);sv.nextId=sn.nextId;sv.spNextId=sn.spNextId;sv.selNode=sn.selNode;sv.selSeg=sn.selSeg;sv.spSelNode=sn.spSelNode;sv.spSelSeg=sn.spSelSeg;sv.dragging=false;sv.dirty=true;return true;}
+inline void svPushUndo(SurveyorState& sv){if(sv.undoStack.size()>=25)sv.undoStack.erase(sv.undoStack.begin());sv.undoStack.push_back({sv.nodes,sv.spNodes,sv.segs,sv.spSegs,sv.swState,sv.objs,sv.nextId,sv.spNextId,sv.selNode,sv.selSeg,sv.spSelNode,sv.spSelSeg,sv.objNextId,sv.selObj});}
+inline bool svPopUndo(SurveyorState& sv){if(sv.undoStack.empty())return false;auto sn=std::move(sv.undoStack.back());sv.undoStack.pop_back();sv.nodes=std::move(sn.nodes);sv.spNodes=std::move(sn.spNodes);sv.segs=std::move(sn.segs);sv.spSegs=std::move(sn.spSegs);sv.swState=std::move(sn.swState);sv.objs=std::move(sn.objs);sv.nextId=sn.nextId;sv.spNextId=sn.spNextId;sv.selNode=sn.selNode;sv.selSeg=sn.selSeg;sv.spSelNode=sn.spSelNode;sv.spSelSeg=sn.spSelSeg;sv.objNextId=sn.objNextId;sv.selObj=sn.selObj;sv.dragging=false;sv.dirty=true;return true;}
+inline int svOFind(const std::vector<SvObj>& os,int id){for(size_t i=0;i<os.size();++i)if(os[i].id==id)return (int)i;return -1;}
+inline int svONear(const std::vector<SvObj>& os,float px,float pz,float r){int best=-1;float bd=r*r;for(const auto& o:os){float d=(o.x-px)*(o.x-px)+(o.z-pz)*(o.z-pz);if(d<=bd){bd=d;best=o.id;}}return best;}
+inline void svDeleteObj(SurveyorState& sv,int id){int i=svOFind(sv.objs,id);if(i>=0){sv.objs.erase(sv.objs.begin()+i);if(sv.selObj==id)sv.selObj=-1;sv.dirty=true;}}
 inline void svDeleteNode(SurveyorState& sv,int id){svDelN(sv.nodes,sv.segs,id);if(sv.selNode==id)sv.selNode=-1;sv.selSeg=-1;sv.dirty=true;}
 inline void svDeleteSegIdx(SurveyorState& sv,int i){if(i>=0&&i<(int)sv.segs.size()){sv.segs.erase(sv.segs.begin()+i);sv.selSeg=-1;sv.dirty=true;}}
 inline int svGetSw(const SurveyorState& sv,int id){for(const auto& w:sv.swState)if(w.id==id)return w.idx;return 0;}

@@ -42,3 +42,17 @@ void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff
 void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
     const float* sunDir3, const float* sunCol3, const float* fogCol3,
     float fogD, int shadowMode, bool studio, float yOff, float tz);
+
+struct SceneryAssetInfo {
+    std::string dir, name, imPath;
+};
+struct SceneryInstDraw {
+    int assetIdx;
+    float x, y, z, yawRad, scale;
+    bool selected;
+};
+void sceneryScanAll();
+const std::vector<SceneryAssetInfo>& sceneryGetAssets();
+void sceneryDrawBatch(GLuint mainProg, const float* vp16, const float* ls16,
+    const float* sunDir3, const float* sunCol3, const float* fogCol3,
+    float fogD, const SceneryInstDraw* insts, int count);

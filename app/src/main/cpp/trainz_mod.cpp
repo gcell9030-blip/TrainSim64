@@ -1975,6 +1975,210 @@ bool trainzGetEngineSpec(float& maxMps,float& accelMps2,float& decelMps2,float& 
     maxMps=g_engMaxMps; accelMps2=g_engAccel*sc; decelMps2=g_engDecel*std::clamp(0.65f+0.35f*sc,0.55f,1.0f); dragK=g_engDrag; return true;
 }
 
+// --- v0.9.6 N3V Scenery Library ---
+static std::vector<SceneryAssetInfo> g_sceneryAssets;
+static std::unordered_map<int, LoadedMod> g_sceneryCache;
+static bool g_sceneryScanned = false;
+static bool g_sceneryDirty = false;
+
+static void freeLoadedModGl(LoadedMod& lm) {
+    for (auto& p : lm.parts) {
+        if (p.vao) glDeleteVertexArrays(1, &p.vao);
+        if (p.vbo) glDeleteBuffers(1, &p.vbo);
+        if (p.ibo) glDeleteBuffers(1, &p.ibo);
+    }
+    for (GLuint t : lm.textures) if (t) glDeleteTextures(1, &t);
+    lm.parts.clear();
+    lm.textures.clear();
+    lm.ready = false;
+    lm.tris = 0;
+}
+
+static void sceneryWalkFiles(const std::string& base, const std::string& cur, int depth,
+    std::unordered_map<std::string, std::string>& byB,
+    std::unordered_map<std::string, std::string>& byR,
+    std::vector<std::string>& ims) {
+    if (depth > 4) return;
+    DIR* d = opendir(cur.c_str());
+    if (!d) return;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        std::string full = cur + "/" + e->d_name;
+        struct stat st{};
+        if (stat(full.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            sceneryWalkFiles(base, full, depth + 1, byB, byR, ims);
+        } else if (S_ISREG(st.st_mode)) {
+            std::string rel = (full.size() > base.size() + 1) ? full.substr(base.size() + 1) : e->d_name;
+            byB[lowStr(e->d_name)] = full;
+            byR[lowStr(rel)] = full;
+            if (endsWithCI(rel, ".im")) ims.push_back(full);
+        }
+    }
+    closedir(d);
+}
+
+void sceneryScanAll() {
+    g_sceneryAssets.clear();
+    g_sceneryDirty = true;
+    g_sceneryScanned = true;
+    static const char* kRoots[2] = {"/sdcard/TrainSim64/scenery", "/storage/emulated/0/TrainSim64/scenery"};
+    std::string root;
+    DIR* d = nullptr;
+    for (const char* r : kRoots) {
+        d = opendir(r);
+        if (d) { root = r; break; }
+    }
+    if (!d) { tzFileLog("SCENERY SCAN: folder tidak ditemukan"); return; }
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        std::string dir = root + "/" + e->d_name;
+        struct stat st{};
+        if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        std::unordered_map<std::string, std::string> byB, byR;
+        std::vector<std::string> ims;
+        sceneryWalkFiles(dir, dir, 0, byB, byR, ims);
+        if (ims.empty()) continue;
+        std::sort(ims.begin(), ims.end(), [](const std::string& a, const std::string& b) {
+            std::string la = lowStr(baseName(a)), lb = lowStr(baseName(b));
+            bool aBad = (la.find("shadow") != std::string::npos || la.find("night") != std::string::npos);
+            bool bBad = (lb.find("shadow") != std::string::npos || lb.find("night") != std::string::npos);
+            if (aBad != bBad) return !aBad;
+            if (a.size() != b.size()) return a.size() < b.size();
+            return a < b;
+        });
+        SceneryAssetInfo info;
+        info.dir = dir;
+        info.name = e->d_name;
+        info.imPath = ims[0];
+        g_sceneryAssets.push_back(std::move(info));
+    }
+    closedir(d);
+    std::sort(g_sceneryAssets.begin(), g_sceneryAssets.end(),
+        [](const SceneryAssetInfo& a, const SceneryAssetInfo& b) { return lowStr(a.name) < lowStr(b.name); });
+    tzFileLog("SCENERY SCAN: %zu aset dari %s", g_sceneryAssets.size(), root.c_str());
+}
+
+const std::vector<SceneryAssetInfo>& sceneryGetAssets() {
+    if (!g_sceneryScanned) sceneryScanAll();
+    return g_sceneryAssets;
+}
+
+static LoadedMod* sceneryEnsureAsset(int idx) {
+    auto it = g_sceneryCache.find(idx);
+    if (it != g_sceneryCache.end()) return &it->second;
+    if (idx < 0 || idx >= (int)g_sceneryAssets.size()) return nullptr;
+    const SceneryAssetInfo& info = g_sceneryAssets[idx];
+    std::unordered_map<std::string, std::string> byB, byR;
+    std::vector<std::string> ims;
+    sceneryWalkFiles(info.dir, info.dir, 0, byB, byR, ims);
+    std::unordered_map<std::string, TexInfo> texC;
+    LoadedMod tmp;
+    std::swap(g_cur, tmp);
+    loadImFile(info.imPath, byB, byR, texC, Mat4{}, false, nullptr, nullptr, false, 0.0f, 1.0f, -1, 0);
+    std::swap(g_cur, tmp);
+    tmp.idx = idx;
+    tmp.ready = !tmp.parts.empty();
+    tzFileLog("SCENERY LOAD [%d] %s -> parts=%zu tris=%d tex=%zu", idx, info.name.c_str(), tmp.parts.size(), tmp.tris, tmp.textures.size());
+    auto res = g_sceneryCache.emplace(idx, std::move(tmp));
+    return &res.first->second;
+}
+
+static void buildSceneryModel(float mod[16], const MeshPart& pt, const SceneryInstDraw& ins) {
+    float cs = std::cos(ins.yawRad) * ins.scale;
+    float sn = std::sin(ins.yawRad) * ins.scale;
+    float sc = ins.scale;
+    const float* g = pt.glXf.m;
+    for (int c = 0; c < 3; ++c) {
+        float vx = g[c*4+0], vy = g[c*4+1], vz = g[c*4+2];
+        mod[c*4+0] =  cs * vx + sn * vz;
+        mod[c*4+1] =  sc * vy;
+        mod[c*4+2] = -sn * vx + cs * vz;
+        mod[c*4+3] = g[c*4+3];
+    }
+    float vx = g[12], vy = g[13], vz = g[14];
+    mod[12] =  cs * vx + sn * vz + ins.x;
+    mod[13] =  sc * vy + ins.y;
+    mod[14] = -sn * vx + cs * vz + ins.z;
+    mod[15] = 1.0f;
+}
+
+void sceneryDrawBatch(GLuint mainProg, const float* vp16, const float* ls16,
+    const float* sunDir3, const float* sunCol3, const float* fogCol3,
+    float fogD, const SceneryInstDraw* insts, int count) {
+    if (g_sceneryDirty) {
+        for (auto& kv : g_sceneryCache) freeLoadedModGl(kv.second);
+        g_sceneryCache.clear();
+        g_sceneryDirty = false;
+    }
+    if (count <= 0 || !insts) return;
+    ensureShader();
+    if (!g_tzProg) return;
+    GLint uShM = glGetUniformLocation(mainProg, "uShadowMap");
+    GLint uCamM = glGetUniformLocation(mainProg, "uCamPos");
+    GLint shUnit = 0, shTex = 0; float cam[3] = {0, 2, 10};
+    if (uShM >= 0) { glGetUniformiv(mainProg, uShM, &shUnit); glActiveTexture(GL_TEXTURE0 + shUnit); glGetIntegerv(GL_TEXTURE_BINDING_2D, &shTex); }
+    if (uCamM >= 0) glGetUniformfv(mainProg, uCamM, cam);
+
+    int loadedNow = 0;
+    struct VisItem { LoadedMod* lm; const SceneryInstDraw* ins; };
+    std::vector<VisItem> vis;
+    vis.reserve((size_t)count);
+    for (int i = 0; i < count; ++i) {
+        const auto& ins = insts[i];
+        float dx = ins.x - cam[0], dz = ins.z - cam[2];
+        if (dx*dx + dz*dz > 460.0f * 460.0f) continue;
+        if (g_sceneryCache.find(ins.assetIdx) == g_sceneryCache.end()) {
+            if (loadedNow >= 2) continue;
+            ++loadedNow;
+        }
+        LoadedMod* lm = sceneryEnsureAsset(ins.assetIdx);
+        if (!lm || !lm->ready) continue;
+        vis.push_back({lm, &ins});
+    }
+    if (vis.empty()) return;
+
+    glUseProgram(g_tzProg);
+    glUniformMatrix4fv(uTzVP, 1, GL_FALSE, vp16);
+    glUniformMatrix4fv(uTzLS, 1, GL_FALSE, ls16);
+    glUniform3fv(uTzSunDir, 1, sunDir3);
+    glUniform3fv(uTzSunCol, 1, sunCol3);
+    glUniform3fv(uTzFogCol, 1, fogCol3);
+    glUniform3fv(uTzCamPos, 1, cam);
+    glUniform1f(uTzFogD, fogD);
+    glUniform1i(uTzShMode, 0);
+    glUniform1i(uTzStudio, 0);
+    glUniform1i(uTzTex, 0);
+    glUniform1i(uTzShMap, 1);
+    glUniform1i(uTzEmissive, 0);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, (GLuint)shTex);
+    glActiveTexture(GL_TEXTURE0);
+    glDisable(GL_CULL_FACE);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE); }
+        for (const auto& vi : vis) {
+            for (const auto& pt : vi.lm->parts) {
+                if (pt.lightGroup != 0 || (pass == 0 && pt.alphaMode == 2) || (pass == 1 && pt.alphaMode != 2)) continue;
+                float mod[16];
+                buildSceneryModel(mod, pt, *vi.ins);
+                glUniformMatrix4fv(uTzMod, 1, GL_FALSE, mod);
+                glUniform1i(uTzHasTex, pt.hasTex ? 1 : 0);
+                glUniform1i(uTzAlphaMode, pt.alphaMode);
+                glUniform1f(uTzOpacity, pt.opacity);
+                glUniform3fv(uTzBaseCol, 1, pt.baseCol);
+                glBindTexture(GL_TEXTURE_2D, pt.hasTex ? pt.texId : 0);
+                glBindVertexArray(pt.vao);
+                glDrawElements(GL_TRIANGLES, pt.indexCount, GL_UNSIGNED_SHORT, nullptr);
+            }
+        }
+        if (pass == 1) { glDepthMask(GL_TRUE); glDisable(GL_BLEND); }
+    }
+    glBindVertexArray(0);
+    glEnable(GL_CULL_FACE);
+    glActiveTexture(GL_TEXTURE0);
+}
+
 void trainzOnContextLost() {
     g_tzProg = 0; uTzEmissive = -1;
     g_fxProg = 0;
@@ -1985,6 +2189,8 @@ void trainzOnContextLost() {
     g_bmVbo = 0;
     g_bmCnt = 0;
     g_modCache.clear();
+    g_sceneryCache.clear();
+    g_sceneryDirty = false;
     g_cur = LoadedMod{};
     g_cacheDirty = false;
     g_inConsistDraw = false;
