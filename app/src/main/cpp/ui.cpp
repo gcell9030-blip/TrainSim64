@@ -151,7 +151,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  ·  v0.9.2c", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  ·  v0.9.2d", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[3] = {"RUTE", "RAILYARD", "OPTIONS"};
     const char* subs[3] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Anti-aliasing, shadow & FPS"};
@@ -170,7 +170,9 @@ void drawMainMenu(const Metrics& m) {
     // Active train pill at bottom of menu dock
     uiRRect(24*u, m.h - 56*u, 202*u, 32*u, 6*u, 0.05f, 0.07f, 0.10f, 0.75f);
     uiText("ARMADA AKTIF", 34*u, m.h - 46*u, 7.6f*u, 0, true, 0.52f, 0.74f, 0.96f, 0.9f, false);
-    uiText((g_app.selectedMod >= 0 ? (trainzGetConsistCount()>1 ? trainzGetConsistSummary() : trainzGetActiveName()) : kTrains[g_app.selectedTrain].name), 34*u, m.h - 33*u, 10.5f*u, 0, true, 0.94f, 0.96f, 0.98f, 0.95f, false);
+    { const char* _at = (g_app.selectedMod >= 0 ? (trainzGetConsistCount()>1 ? trainzGetConsistSummary() : trainzGetActiveName()) : kTrains[g_app.selectedTrain].name);
+      std::string _as = _at ? _at : ""; if (_as.size() > 30) _as = _as.substr(0, 28) + "..";
+      uiText(_as.c_str(), 34*u, m.h - 33*u, (_as.size() > 22 ? 8.8f : 10.2f)*u, 0, true, 0.94f, 0.96f, 0.98f, 0.95f, false); }
 }
 
 void drawRoutes(const Metrics& m) {

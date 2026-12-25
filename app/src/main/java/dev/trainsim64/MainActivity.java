@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);
         glView.setEGLConfigChooser(8, 8, 8, 8, 24, 0);
+        glView.setPreserveEGLContextOnPause(true);
         glView.setRenderer(new GLSurfaceView.Renderer() {
             @Override public void onSurfaceCreated(GL10 gl, EGLConfig c) {
                 nativeInit();

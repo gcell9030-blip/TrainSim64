@@ -1615,3 +1615,20 @@ bool trainzGetEngineSpec(float& maxMps,float& accelMps2,float& decelMps2,float& 
     if(g_consist.size()>1){ float lm=std::max(carMassKg(g_consist[0]),20000.0f), tm=0.0f; for(int idx:g_consist) tm+=carMassKg(idx); sc=std::clamp(lm/std::max(tm,lm),0.25f,1.0f); }
     maxMps=g_engMaxMps; accelMps2=g_engAccel*sc; decelMps2=g_engDecel*std::clamp(0.65f+0.35f*sc,0.55f,1.0f); dragK=g_engDrag; return true;
 }
+
+void trainzOnContextLost() {
+    g_tzProg = 0;
+    g_fxProg = 0;
+    g_fxVao = 0;
+    g_fxVbo = 0;
+    g_bmProg = 0;
+    g_bmVao = 0;
+    g_bmVbo = 0;
+    g_bmCnt = 0;
+    g_modCache.clear();
+    g_cur = LoadedMod{};
+    g_cacheDirty = false;
+    g_inConsistDraw = false;
+    g_deferFrames = 0;
+    tzFileLog("EGL context lost -> GL handles & mod cache reset (consist=%zu)", g_consist.size());
+}

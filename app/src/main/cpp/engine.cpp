@@ -41,6 +41,7 @@ extern "C" {
 
 JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeInit(JNIEnv* env, jclass cls) {
     trainzSetJni(env, cls);
+    trainzOnContextLost();
     sceneInit(); uiInit(); g_lastFrame = std::chrono::steady_clock::now();
 }
 JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeResize(JNIEnv*, jclass, jint w, jint h) {
