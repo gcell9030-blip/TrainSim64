@@ -90,13 +90,15 @@ enum SurveyorTool {
 };
 struct SvNode { int id = 0; float x = 0, y = 0, z = 0; };
 struct SvSeg { int a = 0, b = 0, style = 1; };
-struct SvUndoSnap { std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; int nextId=1, spNextId=1, selNode=-1, selSeg=-1, spSelNode=-1, spSelSeg=-1; };
+struct SvSw { int id = 0, idx = 0; };
+struct SvBr { int s = -1, nb = -1; float a = 0; };
+struct SvUndoSnap { std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; std::vector<SvSw> swState; int nextId=1, spNextId=1, selNode=-1, selSeg=-1, spSelNode=-1, spSelSeg=-1; };
 struct SurveyorState {
     int tool=SV_SELECT, trackStyle=1, splineStyle=0, drawerTab=0, modPage=0;
     bool drawerOpen=false, hasCursor=false, camOrbit=false, showGrid=true, snapGrid=true, dirty=false, initialized=false, dragging=false, dragIsSpline=false;
     int dragStartNode=-1, dragEndNode=-1, nextId=1, selNode=-1, selSeg=-1, spNextId=1, spSelNode=-1, spSelSeg=-1;
     float dragX0=0, dragZ0=0, dragX1=0, dragZ1=0, camX=0, camZ=0, yaw=0.65f, pitch=0.72f, dist=68.f, cursorX=0, cursorZ=0;
-    std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; std::vector<SvUndoSnap> undoStack;
+    std::vector<SvNode> nodes, spNodes; std::vector<SvSeg> segs, spSegs; std::vector<SvSw> swState; std::vector<SvUndoSnap> undoStack;
     char status[96] = "Mode Surveyor siap - Tekan & geser di REL / SPLINE";
 };
 inline void svEnsureStarter(SurveyorState& sv) {
@@ -162,10 +164,26 @@ inline bool svSegExists(const SurveyorState& sv,int a,int b){return svNSegEx(sv.
 inline bool svEvalSeg(const SurveyorState& sv,const SvSeg& sg,float t,float& x,float& z,float& fx,float& fz,float& cl){return svEvalG(sv.nodes,sv.segs,sg,t,x,z,fx,fz,cl);}
 inline int svNearestNode(const SurveyorState& sv,float px,float pz,float r){return svNNear(sv.nodes,px,pz,r);}
 inline int svNearestSeg(const SurveyorState& sv,float px,float pz,float r){return svSNear(sv.nodes,sv.segs,px,pz,r);}
-inline void svPushUndo(SurveyorState& sv){if(sv.undoStack.size()>=25)sv.undoStack.erase(sv.undoStack.begin());sv.undoStack.push_back({sv.nodes,sv.spNodes,sv.segs,sv.spSegs,sv.nextId,sv.spNextId,sv.selNode,sv.selSeg,sv.spSelNode,sv.spSelSeg});}
-inline bool svPopUndo(SurveyorState& sv){if(sv.undoStack.empty())return false;auto sn=std::move(sv.undoStack.back());sv.undoStack.pop_back();sv.nodes=std::move(sn.nodes);sv.spNodes=std::move(sn.spNodes);sv.segs=std::move(sn.segs);sv.spSegs=std::move(sn.spSegs);sv.nextId=sn.nextId;sv.spNextId=sn.spNextId;sv.selNode=sn.selNode;sv.selSeg=sn.selSeg;sv.spSelNode=sn.spSelNode;sv.spSelSeg=sn.spSelSeg;sv.dragging=false;sv.dirty=true;return true;}
+inline void svPushUndo(SurveyorState& sv){if(sv.undoStack.size()>=25)sv.undoStack.erase(sv.undoStack.begin());sv.undoStack.push_back({sv.nodes,sv.spNodes,sv.segs,sv.spSegs,sv.swState,sv.nextId,sv.spNextId,sv.selNode,sv.selSeg,sv.spSelNode,sv.spSelSeg});}
+inline bool svPopUndo(SurveyorState& sv){if(sv.undoStack.empty())return false;auto sn=std::move(sv.undoStack.back());sv.undoStack.pop_back();sv.nodes=std::move(sn.nodes);sv.spNodes=std::move(sn.spNodes);sv.segs=std::move(sn.segs);sv.spSegs=std::move(sn.spSegs);sv.swState=std::move(sn.swState);sv.nextId=sn.nextId;sv.spNextId=sn.spNextId;sv.selNode=sn.selNode;sv.selSeg=sn.selSeg;sv.spSelNode=sn.spSelNode;sv.spSelSeg=sn.spSelSeg;sv.dragging=false;sv.dirty=true;return true;}
 inline void svDeleteNode(SurveyorState& sv,int id){svDelN(sv.nodes,sv.segs,id);if(sv.selNode==id)sv.selNode=-1;sv.selSeg=-1;sv.dirty=true;}
 inline void svDeleteSegIdx(SurveyorState& sv,int i){if(i>=0&&i<(int)sv.segs.size()){sv.segs.erase(sv.segs.begin()+i);sv.selSeg=-1;sv.dirty=true;}}
+inline int svGetSw(const SurveyorState& sv,int id){for(const auto& w:sv.swState)if(w.id==id)return w.idx;return 0;}
+inline void svSetSw(SurveyorState& sv,int id,int idx){for(auto& w:sv.swState)if(w.id==id){w.idx=idx;return;}sv.swState.push_back({id,idx});}
+inline std::vector<SvBr> svGetBr(const SurveyorState& sv,int id){
+    std::vector<SvBr> br; int ic=svNFind(sv.nodes,id); if(ic<0) return br; const auto& c=sv.nodes[ic];
+    for(size_t i=0;i<sv.segs.size();++i){int nb=-1;if(sv.segs[i].a==id)nb=sv.segs[i].b;else if(sv.segs[i].b==id)nb=sv.segs[i].a;if(nb<0)continue;
+        int in=svNFind(sv.nodes,nb);if(in>=0)br.push_back({(int)i,nb,std::atan2(sv.nodes[in].z-c.z,sv.nodes[in].x-c.x)});}
+    std::sort(br.begin(),br.end(),[](const SvBr& x,const SvBr& y){return x.a<y.a;}); return br;
+}
+inline bool svActiveSwitch(const SurveyorState& sv,int id,int& segIdx,int& nbId){
+    auto br=svGetBr(sv,id); int n=(int)br.size(); if(n<3) return false;
+    int k=((svGetSw(sv,id)%n)+n)%n; segIdx=br[k].s; nbId=br[k].nb; return true;
+}
+inline int svToggleSwitch(SurveyorState& sv,int id){
+    auto br=svGetBr(sv,id); int n=(int)br.size(); if(n<3) return -1;
+    int k=(svGetSw(sv,id)+1)%n; svSetSw(sv,id,k); sv.dirty=true; return br[k].nb;
+}
 struct Settings {
 int aaMode = 1;      // 0=OFF, 1=FXAA, 2=MSAA 4X
 int shadowQ = 3;     // 0=OFF, 1=512, 2=1024, 3=2048

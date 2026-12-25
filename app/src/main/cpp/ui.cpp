@@ -1,3 +1,4 @@
+#include <chrono>
 #include "sim.h"
 #include "trainz_mod.h"
 #include <cstdio>
@@ -60,6 +61,9 @@ int g_camPid0 = -1, g_camPid1 = -1;
 float g_camX0 = 0, g_camY0 = 0, g_pinchDist = -1;
 bool g_svUiTouch = false, g_svDragged = false;
 float g_svStartX = 0, g_svStartY = 0;
+int g_camPadPid = -1, g_camBtnPid = -1, g_camBtnIdx = -1;
+float g_camPadDx = 0, g_camPadDy = 0, g_pinchMidX = 0, g_pinchMidY = 0, g_pinchAng = 0;
+double g_svLastT = 0;
 
 struct Rect { float x, y, w, h; };
 bool inRect(const Rect& r, float x, float y) { return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
@@ -153,7 +157,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  -  v0.9.4c", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  -  v0.9.4d", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[4] = {"RUTE", "RAILYARD", "SURVEYOR", "OPTIONS"};
     const char* subs[4] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Editor rute, rel & objek", "Anti-aliasing, shadow & FPS"};
@@ -524,7 +528,7 @@ void surveyorDragEnd() {
     bool isSp=sv.dragIsSpline; auto& ns=isSp?sv.spNodes:sv.nodes; auto& ss=isSp?sv.spSegs:sv.segs;
     int& nxt=isSp?sv.spNextId:sv.nextId; int& sn=isSp?sv.spSelNode:sv.selNode; int& sg=isSp?sv.spSelSeg:sv.selSeg;
     float L = std::hypot(sv.dragX1 - sv.dragX0, sv.dragZ1 - sv.dragZ0);
-    if (L < 2.5f) { if(sv.dragStartNode>=0){sn=sv.dragStartNode;sg=-1;std::snprintf(sv.status,sizeof(sv.status),"%s #%d aktif",isSp?"Spline":"Node",sn);} return; }
+    if (L < 2.5f) { if(sv.dragStartNode>=0){sn=sv.dragStartNode;sg=-1;std::snprintf(sv.status,sizeof(sv.status),"%s #%d aktif",isSp?"Spline":"Node",sn);} else std::snprintf(sv.status,sizeof(sv.status),"Batal (<2.5m) - tahan & geser lebih jauh"); return; }
     svPushUndo(sv);
     int aId=sv.dragStartNode; if(aId<0){aId=nxt++;ns.push_back({aId,sv.dragX0,0,sv.dragZ0});}
     int bId=sv.dragEndNode; if(bId<0){bId=nxt++;ns.push_back({bId,sv.dragX1,0,sv.dragZ1});}
@@ -544,7 +548,7 @@ void surveyorHandleTap(const Metrics& m, float sx, float sy) {
         sv.selNode=sv.selSeg=sv.spSelNode=sv.spSelSeg=-1;sv.cursorX=gx;sv.cursorZ=gz;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),"Cursor (%.0f, %.0f) m",gx,gz);return;
     }
     if (sv.tool == SV_JUNCTION) {
-        if(hit>=0){int i=svNFind(sv.nodes,hit),d=svNDeg(sv.segs,hit);sv.selNode=hit;sv.selSeg=-1;sv.cursorX=sv.nodes[i].x;sv.cursorZ=sv.nodes[i].z;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),d>=3?"WESEL #%d (%d cabang)":"Node #%d (%d jalur)",hit,d);}
+        if(hit>=0){int i=svNFind(sv.nodes,hit),d=svNDeg(sv.segs,hit);sv.selNode=hit;sv.selSeg=-1;sv.cursorX=sv.nodes[i].x;sv.cursorZ=sv.nodes[i].z;sv.hasCursor=true;if(d>=3){svPushUndo(sv);int nb=svToggleSwitch(sv,hit);std::snprintf(sv.status,sizeof(sv.status),"WESEL #%d -> ke #%d",hit,nb);}else std::snprintf(sv.status,sizeof(sv.status),"Node #%d (%d jalur)",hit,d);}
         else std::snprintf(sv.status,sizeof(sv.status),"Tap lingkaran hijau (wesel)"); return;
     }
     if (sv.tool == SV_DELETE) {
@@ -555,7 +559,49 @@ void surveyorHandleTap(const Metrics& m, float sx, float sy) {
         std::snprintf(sv.status,sizeof(sv.status),"Tap lingkaran node / badan rel atau spline"); return;
     }
 }
+Rect svJoyRect(const Metrics& m){ float u=m.u; return {12*u, m.h-104*u, 70*u, 70*u}; }
+Rect svCamBtnRect(const Metrics& m, int i){ float u=m.u; return {m.w-72*u+(i&1)*32*u, m.h-116*u+(i>>1)*29*u, 28*u, 25*u}; }
+void svCamTick() {
+    auto& sv = g_app.sv;
+    double now=(double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()*1e-6;
+    float dt=(g_svLastT>0.0)?(float)std::clamp(now-g_svLastT,0.0,0.05):0.016f; g_svLastT=now;
+    if (g_camPadPid!=-1 && (std::abs(g_camPadDx)>0.05f || std::abs(g_camPadDy)>0.05f)) {
+        float sp=sv.dist*1.20f*dt, cy=std::cos(sv.yaw), sy=std::sin(sv.yaw);
+        sv.camX=std::clamp(sv.camX+(g_camPadDx*cy+g_camPadDy*sy)*sp,-450.f,450.f);
+        sv.camZ=std::clamp(sv.camZ+(-g_camPadDx*sy+g_camPadDy*cy)*sp,-450.f,450.f);
+    }
+    if (g_camBtnPid!=-1 && g_camBtnIdx>=0) {
+        if (g_camBtnIdx==0) sv.yaw+=1.50f*dt;
+        else if (g_camBtnIdx==1) sv.yaw-=1.50f*dt;
+        else if (g_camBtnIdx==2) sv.pitch=std::clamp(sv.pitch+0.95f*dt,0.14f,1.48f);
+        else if (g_camBtnIdx==3) sv.pitch=std::clamp(sv.pitch-0.95f*dt,0.14f,1.48f);
+        else if (g_camBtnIdx==4) sv.dist=std::clamp(sv.dist*(1.f-1.15f*dt),12.f,220.f);
+        else if (g_camBtnIdx==5) sv.dist=std::clamp(sv.dist*(1.f+1.15f*dt),12.f,220.f);
+    }
+}
+void svJoyUpdate(const Metrics& m, float x, float y) {
+    Rect r = svJoyRect(m); float cx = r.x+r.w*0.5f, cy = r.y+r.h*0.5f, rad = r.w*0.38f;
+    float dx = (x-cx)/rad, dy = (y-cy)/rad, L = std::hypot(dx, dy);
+    if (L > 1.f) { dx /= L; dy /= L; }
+    g_camPadDx = dx; g_camPadDy = dy;
+}
+void drawSvCamControls(const Metrics& m) {
+    float u = m.u; Rect j = svJoyRect(m); bool jOn = (g_camPadPid != -1);
+    uiRRect(j.x, j.y, j.w, j.h, j.w*0.5f, 0.08f, 0.12f, 0.16f, jOn?0.88f:0.68f);
+    uiRRect(j.x+j.w*0.5f-0.8f*u, j.y+10*u, 1.6f*u, j.h-20*u, 1*u, 0.5f, 0.7f, 0.85f, 0.25f);
+    uiRRect(j.x+10*u, j.y+j.h*0.5f-0.8f*u, j.w-20*u, 1.6f*u, 1*u, 0.5f, 0.7f, 0.85f, 0.25f);
+    float kx = j.x+j.w*0.5f+g_camPadDx*j.w*0.30f, ky = j.y+j.h*0.5f+g_camPadDy*j.h*0.30f;
+    uiRRect(kx-13*u, ky-13*u, 26*u, 26*u, 13*u, jOn?0.24f:0.18f, jOn?0.80f:0.56f, jOn?1.f:0.78f, 0.94f);
+    uiText("GESER", j.x+j.w*0.5f, j.y-7*u, 6.8f*u, 1, true, 0.84f, 0.94f, 1.f, 0.88f, false);
+    static const char* kLB[6] = {"<", ">", "^", "v", "+", "-"};
+    for (int i = 0; i < 6; ++i) {
+        Rect b = svCamBtnRect(m, i); bool on = (g_camBtnPid != -1 && g_camBtnIdx == i);
+        uiRRect(b.x, b.y, b.w, b.h, 5*u, on?0.18f:0.09f, on?0.62f:0.14f, on?0.86f:0.19f, on?0.96f:0.78f);
+        uiText(kLB[i], b.x+b.w*0.5f, b.y+b.h*0.5f, 10.5f*u, 1, true, 1, 1, 1, 0.96f, false);
+    }
+}
 void drawSurveyor(const Metrics& m) {
+    svCamTick(); drawSvCamControls(m);
     float u = m.u; const auto& sv = g_app.sv;
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     uiGradV(0, 0, m.w, 40*u, 0.02f, 0.04f, 0.07f, 0.56f, 0.0f);
@@ -573,7 +619,7 @@ void drawSurveyor(const Metrics& m) {
     uiText(rn.c_str(), 80*u, 20*u, 8.6f*u, 0, true, 0.92f, 0.96f, 1.0f, 0.96f, false);
     topPill(svTopRect(m,1), sv.showGrid?"GRID*":"GRID", sv.showGrid, 0.14f,0.50f,0.36f);
     topPill(svTopRect(m,2), sv.snapGrid?"SNAP*":"SNAP", sv.snapGrid, 0.14f,0.44f,0.62f);
-    topPill(svTopRect(m,3), sv.camOrbit?"CAM: ORB":"CAM: PAN", sv.camOrbit, 0.66f,0.42f,0.14f);
+    topPill(svTopRect(m,3), sv.camOrbit?"1J: ORB":"1J: PAN", sv.camOrbit, 0.66f,0.42f,0.14f);
     topPill(svTopRect(m,4), "OPT", false, 0,0,0);
     static const float kTC[5][3] = {{0.20f,0.52f,0.88f},{0.78f,0.58f,0.14f},{0.16f,0.64f,0.40f},{0.16f,0.58f,0.72f},{0.78f,0.22f,0.22f}};
     static const char* kTSub[5] = {"Select","Track","Switch","Spline","Erase"};
@@ -825,13 +871,15 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                         return;
                     }
                 }
+                if (inRect(svJoyRect(m), x, y)) { g_camPadPid = pid; g_svUiTouch = true; svJoyUpdate(m, x, y); return; }
+                for (int bi = 0; bi < 6; ++bi) if (inRect(svCamBtnRect(m, bi), x, y)) { g_camBtnPid = pid; g_camBtnIdx = bi; g_svUiTouch = true; return; }
                 if (y >= m.h - 32*u) { g_svUiTouch = true; return; }
                 g_svUiTouch = false; g_svDragged = false; g_svStartX = x; g_svStartY = y;
                 g_camPid0 = pid; g_camX0 = x; g_camY0 = y; g_pinchDist = -1;
                 if (sv.tool == SV_TRACK || sv.tool == SV_SCENERY) surveyorDragBegin(m, x, y);
             } else if (!g_svUiTouch && g_camPid1 == -1) {
                 g_svDragged = true; g_app.sv.dragging = false; g_camPid1 = pid;
-                for (int i = 0; i < count; ++i) if (ids[i] == g_camPid0) { g_pinchDist = std::hypot(xs[i]-x, ys[i]-y); break; }
+                for (int i = 0; i < count; ++i) if (ids[i] == g_camPid0) { g_pinchDist = std::hypot(xs[i]-x, ys[i]-y); g_pinchMidX = (xs[i]+x)*0.5f; g_pinchMidY = (ys[i]+y)*0.5f; g_pinchAng = std::atan2(y-ys[i], x-xs[i]); break; }
             }
             return;
         }
@@ -881,7 +929,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         return;
     }
     if (action == 2) {
-        if (g_app.screen == SCR_SURVEYOR && g_svUiTouch) return;
+        if (g_app.screen == SCR_SURVEYOR) { for (int i = 0; i < count; ++i) if (ids[i] == g_camPadPid) svJoyUpdate(m, xs[i], ys[i]); if (g_svUiTouch) return; }
         int i0 = -1, i1 = -1;
         for (int i = 0; i < count; ++i) {
             if (g_app.screen == SCR_DRIVE) for (int lv = 0; lv < 5; ++lv) if (g_leverPid[lv] == ids[i]) updateLever(m, lv, ys[i]);
@@ -891,7 +939,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
             float d = std::hypot(xs[i0]-xs[i1], ys[i0]-ys[i1]);
             if (g_pinchDist > 0) {
                 if (g_app.screen == SCR_RAILYARD) g_app.ryDist = std::clamp(g_app.ryDist + (g_pinchDist - d)*0.04f, 9.0f, 140.0f);
-                else if (g_app.screen == SCR_SURVEYOR) g_app.sv.dist = std::clamp(g_app.sv.dist + (g_pinchDist - d)*0.14f, 14.0f, 220.0f);
+                else if (g_app.screen == SCR_SURVEYOR) { float mx=(xs[i0]+xs[i1])*0.5f, my=(ys[i0]+ys[i1])*0.5f, ang=std::atan2(ys[i1]-ys[i0], xs[i1]-xs[i0]), mdx=mx-g_pinchMidX, mdy=my-g_pinchMidY, da=ang-g_pinchAng; while(da>3.14159f)da-=6.28318f; while(da<-3.14159f)da+=6.28318f; float ps=g_app.sv.dist*0.00155f, cy=std::cos(g_app.sv.yaw), sy=std::sin(g_app.sv.yaw); g_app.sv.camX=std::clamp(g_app.sv.camX-(mdx*cy+mdy*sy)*ps,-450.f,450.f); g_app.sv.camZ=std::clamp(g_app.sv.camZ+(mdx*sy-mdy*cy)*ps,-450.f,450.f); if(d>40.f&&std::abs(da)<0.35f)g_app.sv.yaw-=da; g_app.sv.dist=std::clamp(g_app.sv.dist+(g_pinchDist-d)*0.14f,12.f,220.f); g_pinchMidX=mx; g_pinchMidY=my; g_pinchAng=ang; }
                 else g_app.dist = std::clamp(g_app.dist + (g_pinchDist - d)*0.04f, 6.0f, 52.0f);
             }
             g_pinchDist = d;
@@ -933,11 +981,13 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         if (action == 3 || action == 6) g_app.sv.dragging = false;
         if (action == 6 && aIdx >= 0 && aIdx < count) {
             int pid = ids[aIdx]; for (int lv = 0; lv < 5; ++lv) if (g_leverPid[lv] == pid) g_leverPid[lv] = -1;
+            if (g_camPadPid == pid) { g_camPadPid = -1; g_camPadDx = g_camPadDy = 0; if (g_camBtnPid == -1) g_svUiTouch = false; }
+            if (g_camBtnPid == pid) { g_camBtnPid = -1; g_camBtnIdx = -1; if (g_camPadPid == -1) g_svUiTouch = false; }
             if (g_camPid1 == pid) { g_camPid1 = -1; g_pinchDist = -1; for (int i=0;i<count;++i) if (ids[i]==g_camPid0){g_camX0=xs[i];g_camY0=ys[i];} }
             else if (g_camPid0 == pid) { g_camPid0 = g_camPid1; g_camPid1 = -1; g_pinchDist = -1; for (int i=0;i<count;++i) if (ids[i]==g_camPid0){g_camX0=xs[i];g_camY0=ys[i];} }
         } else {
             for (int lv = 0; lv < 5; ++lv) g_leverPid[lv] = -1;
-            g_camPid0 = -1; g_camPid1 = -1; g_pinchDist = -1; g_app.pressBtn = -1; g_svUiTouch = false; g_svDragged = false;
+            g_camPid0 = -1; g_camPid1 = -1; g_pinchDist = -1; g_app.pressBtn = -1; g_svUiTouch = false; g_svDragged = false; g_camPadPid = -1; g_camBtnPid = -1; g_camBtnIdx = -1; g_camPadDx = g_camPadDy = 0;
         }
     }
 }
