@@ -151,7 +151,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  ·  v0.9.2b", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  ·  v0.9.2c", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[3] = {"RUTE", "RAILYARD", "OPTIONS"};
     const char* subs[3] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Anti-aliasing, shadow & FPS"};

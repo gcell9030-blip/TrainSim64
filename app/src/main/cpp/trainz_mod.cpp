@@ -115,8 +115,10 @@ int kuidVer(const std::string& raw) {
 }
 std::unordered_map<std::string, std::string>::iterator findKuidIt(const std::string& raw) {
     std::string k = normKuid(raw);
-    auto it = findKuidIt(k); if (it != g_kuidMap.end()) return it;
-    return findKuidIt(kuidBase(k));
+    if (k.empty()) return g_kuidMap.end();
+    auto it = g_kuidMap.find(k);
+    if (it != g_kuidMap.end()) return it;
+    return g_kuidMap.find(kuidBase(k));
 }
 std::string baseName(const std::string& p) { size_t a = p.find_last_of("/\\"); return a == std::string::npos ? p : p.substr(a + 1); }
 std::string dirName(const std::string& p) { size_t a = p.find_last_of("/\\"); return a == std::string::npos ? "" : p.substr(0, a); }
