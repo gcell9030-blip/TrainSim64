@@ -56,7 +56,7 @@ struct MeshPart {
     Mat4 glXf;
 };
 
-struct CfgCorona { std::string kind, att, texKuid, defMesh; float size=0.45f; bool directional=true; };
+struct CfgCorona { std::string kind, att, texKuid, texStr, defMesh; float size=0.45f; bool directional=true; };
 struct CfgSmoke { std::string att, texStr; float rate=6, velocity=2, minSize=0.25f, maxSize=1.6f, life=1.6f, col[4]={0.26f,0.26f,0.28f,0.42f}; };
 struct KinKey { float tx=0,ty=0,tz=0,qx=0,qy=0,qz=0,qw=1; };
 struct KinAnim { int numFrames=0,fps=30,mode=0; std::vector<std::string> bones; std::unordered_map<std::string,int> boneMap; std::vector<KinKey> keys; std::vector<Mat4> invBind; };
@@ -639,7 +639,7 @@ void loadImFile(const std::string& path,
     g_cur.tris += fileTris;
     TZLOG("IM loaded %s tris=%d bones=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, (int)boneMap.size(), minZ, maxZ);
 }
-struct CfgMesh { std::string key,mesh,meshAsset,att,attParent,anim; bool autoCreate=false; float pos[3]={0,0,0},ori[3]={0,0,0}; std::vector<CfgCorona> coronas; };;
+struct CfgMesh { std::string key,mesh,meshAsset,att,attParent,anim; bool autoCreate=false, hasAutoCreate=false; float pos[3]={0,0,0},ori[3]={0,0,0}; std::vector<CfgCorona> coronas; };
 struct CfgBog { int slot = 0; bool rev = false; std::string kuid; };
 static std::string stripTzLineComment(const std::string& in) {
     bool inQ = false;
@@ -696,10 +696,11 @@ void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::v
             if(k=="mesh") cm.mesh=v; else if(k=="mesh-asset") cm.meshAsset=normKuid(v);
             else if(k=="att") cm.att=lowStr(v); else if(k=="att-parent") cm.attParent=lowStr(v);
             else if(k=="anim") cm.anim=v; else if(k=="position") pv(v,cm.pos,3); else if(k=="orientation") pv(v,cm.ori,3);
-            else if(k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true");
+            else if(k=="auto-create") { cm.autoCreate=(v=="1"||lowStr(v)=="true"); cm.hasAutoCreate=true; }
         } else if(sec=="mesh-table"&&fxItem>=0&&depth==fxItem+1){
             if(k=="kind") cor.kind=lowStr(v); else if(k=="att") cor.att=lowStr(v);
             else if(k=="texture-kuid") cor.texKuid=normKuid(v);
+            else if(k=="texture") cor.texStr=v;
             else if(k=="default-mesh") cor.defMesh=normKuid(v);
             else if(k=="object-size"){ float z=cor.size; if(pv(v,&z,1)==1) cor.size=std::clamp(z,0.03f,2.0f); }
             else if(k=="directional") cor.directional=(v!="0"&&lowStr(v)!="false");
@@ -732,10 +733,17 @@ void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::v
         else if(!sec.empty()&&depth==eDep){if(sec=="mesh-table"&&!cm.mesh.empty()) meshes.push_back(cm); else if(sec=="bogeys"&&!cb.kuid.empty()) bogeys.push_back(cb); eDep=-1;}
         else if(!sec.empty()&&depth==sDep){if(sec=="smoke") smokes.push_back(sm); sec.clear(); sDep=-1;}
     };
+    bool inMultiQ=false;
     while(std::getline(f,line)){
         if(first&&line.size()>=3&&(unsigned char)line[0]==0xEF&&(unsigned char)line[1]==0xBB&&(unsigned char)line[2]==0xBF) line.erase(0,3);
         first=false; if(!line.empty()&&line.back()=='\r') line.pop_back();
+        if(inMultiQ){
+            size_t qp=line.find('"');
+            if(qp==std::string::npos) continue;
+            inMultiQ=false; line=line.substr(qp+1);
+        }
         line=trimStr(stripTzLineComment(line)); if(line.empty()||line[0]=='#'||line[0]==';') continue;
+        { int qc=0; for(size_t qi=0;qi<line.size();++qi) if(line[qi]=='"'&&(qi==0||line[qi-1]!='\\')) qc++; if(qc%2==1) inMultiQ=true; }
         if(line.find('{')!=std::string::npos&&line.find('}')!=std::string::npos){
             size_t lb=line.find('{'), rb=line.rfind('}');
             if(rb>lb){
@@ -991,111 +999,214 @@ void ensureLoaded() {
         outB = &byB; outR = &byR;
         return findFile(m.dir, cm.mesh, byB, byR);
     };
-    int meshSkipped = 0, gGaugeIdx = 0; bool strictMode = true;
-    for (int pass = 0; pass < 16; ++pass) {
-        bool any = false;
-        for (int i = 0; i < (int)meshes.size(); ++i) {
-            if (done[i]) continue;
-            const CfgMesh& cm = meshes[i];
-            if (!cm.autoCreate || !endsWithCI(cm.mesh, ".im")) { done[i] = 1; continue; }
-            std::string lm = lowStr(cm.mesh);
-            if (lm.find("shadow") != std::string::npos) { done[i] = 1; continue; }
-            Mat4 parentXf = m4Id(); bool parentReady = true; int pIdx = -1;
-            if (!cm.attParent.empty()) {
-                auto ip = keyIdx.find(cm.attParent);
-                if (ip != keyIdx.end()) {
-                    pIdx = ip->second;
-                    if (!done[pIdx]) { if (strictMode) parentReady = false; }
-                    else parentXf = wMats[pIdx];
-                }
-            }
-            if (!parentReady) continue;
-            Mat4 attXf = m4Id();
-            if (!cm.att.empty() && cm.att != "a.origin") {
-                bool found = false;
-                if (pIdx >= 0) {
-                    auto ik = attsByKey.find(meshes[pIdx].key);
-                    if (ik != attsByKey.end()) {
-                        auto ia = ik->second.find(cm.att);
-                        if (ia != ik->second.end()) { attXf = ia->second.xf; found = true; }
+    (void)keyIdx; (void)resolveMeshPath;
+    std::unordered_map<std::string, Mat4> worldAtts;
+    std::unordered_map<std::string, int> attOwner;
+    int meshSkipped = 0, gGaugeIdx = 0;
+
+    auto shouldLoadMesh = [](const CfgMesh& cm, bool fallbackAll) -> bool {
+        if (!endsWithCI(cm.mesh, ".im")) return false;
+        std::string lm = lowStr(cm.mesh);
+        if (lm.find("shadow") != std::string::npos) return false;
+        if (cm.hasAutoCreate) return cm.autoCreate;
+        return fallbackAll || cm.key == "default" || cm.key == "base-default";
+    };
+
+    auto runMeshTable = [&](const std::string& assetDir,
+                            const std::unordered_map<std::string, std::string>& aByB,
+                            const std::unordered_map<std::string, std::string>& aByR,
+                            std::vector<CfgMesh>& mt,
+                            const Mat4& rootXf,
+                            bool isBogey,
+                            bool isSubAsset,
+                            float animDist,
+                            float wheelDir,
+                            std::vector<uint8_t>& outDone,
+                            std::vector<Mat4>& outWMats,
+                            std::unordered_map<std::string, std::unordered_map<std::string, AttPt>>& outAttsByKey,
+                            std::unordered_map<std::string, AttPt>& outLocalAtts,
+                            std::unordered_map<std::string, Mat4>& outWorldAtts,
+                            std::unordered_map<std::string, int>* outOwner) -> int {
+        std::unordered_map<std::string, int> kIdxMap;
+        for (int i = 0; i < (int)mt.size(); ++i)
+            if (!mt[i].key.empty()) kIdxMap[mt[i].key] = i;
+        outDone.assign(mt.size(), 0);
+        outWMats.assign(mt.size(), rootXf);
+        bool anyExplicitAuto = false;
+        for (const auto& cm : mt)
+            if (cm.autoCreate && endsWithCI(cm.mesh, ".im") && lowStr(cm.mesh).find("shadow") == std::string::npos)
+                anyExplicitAuto = true;
+
+        int loadedCnt = 0;
+        bool strictMode = true;
+        for (int pass = 0; pass < 16; ++pass) {
+            bool any = false;
+            for (int i = 0; i < (int)mt.size(); ++i) {
+                if (outDone[i]) continue;
+                const CfgMesh& cm = mt[i];
+                if (!shouldLoadMesh(cm, isSubAsset && !anyExplicitAuto)) { outDone[i] = 1; continue; }
+
+                Mat4 parentXf = rootXf;
+                bool parentReady = true;
+                int pIdx = -1;
+                if (!cm.attParent.empty()) {
+                    auto ip = kIdxMap.find(cm.attParent);
+                    if (ip != kIdxMap.end()) {
+                        pIdx = ip->second;
+                        if (!outDone[pIdx]) { if (strictMode) parentReady = false; }
+                        else parentXf = outWMats[pIdx];
                     }
                 }
-                if (!found) {
-                    auto ia = atts.find(cm.att);
-                    if (ia != atts.end()) { attXf = ia->second.xf; found = true; }
+                if (!parentReady) continue;
+
+                Mat4 attXf = m4Id();
+                bool usedWorldAtt = false;
+                if (!cm.att.empty() && cm.att != "a.origin") {
+                    bool found = false;
+                    if (pIdx >= 0) {
+                        auto ik = outAttsByKey.find(mt[pIdx].key);
+                        if (ik != outAttsByKey.end()) {
+                            auto ia = ik->second.find(cm.att);
+                            if (ia != ik->second.end()) { attXf = ia->second.xf; found = true; }
+                        }
+                    }
+                    if (!found && cm.attParent.empty()) {
+                        auto iw = outWorldAtts.find(cm.att);
+                        if (iw != outWorldAtts.end()) { attXf = iw->second; usedWorldAtt = true; found = true; }
+                    }
+                    if (!found) {
+                        auto ia = outLocalAtts.find(cm.att);
+                        if (ia != outLocalAtts.end()) { attXf = ia->second.xf; found = true; }
+                    }
+                    if (!found) {
+                        if (strictMode) continue;
+                        tzFileLog("ATT MISS key=%s mesh=%s att=%s par=%s", cm.key.c_str(), cm.mesh.c_str(), cm.att.c_str(), cm.attParent.c_str());
+                        if (!isSubAsset) meshSkipped++;
+                        outDone[i] = 1;
+                        continue;
+                    }
                 }
-                if (!found) {
-                    if (strictMode) continue;
-                    tzFileLog("ATT MISS key=%s mesh=%s att=%s par=%s", cm.key.c_str(), cm.mesh.c_str(), cm.att.c_str(), cm.attParent.c_str());
-                    meshSkipped++; done[i] = 1; continue;
+
+                Mat4 wXf = usedWorldAtt ? m4Mul(attXf, locMat(cm))
+                                        : m4Mul(m4Mul(parentXf, attXf), locMat(cm));
+                outWMats[i] = wXf;
+                outDone[i] = 1;
+                any = true;
+
+                const std::unordered_map<std::string, std::string> *useB = &aByB, *useR = &aByR;
+                std::string fp;
+                if (!cm.meshAsset.empty()) {
+                    auto ik = findKuidIt(cm.meshAsset);
+                    if (ik != g_kuidMap.end()) {
+                        auto& pair = extDirs[cm.meshAsset];
+                        if (pair.first.empty()) indexDir(ik->second, "", pair.first, pair.second);
+                        useB = &pair.first; useR = &pair.second;
+                        fp = findFile(ik->second, cm.mesh, pair.first, pair.second);
+                    }
+                } else {
+                    fp = findFile(assetDir, cm.mesh, aByB, aByR);
+                }
+                std::string lm = lowStr(cm.mesh);
+                bool isRoot = !isBogey && !isSubAsset && ((cm.attParent.empty() && cm.att.empty()) || lm.find("invis") != std::string::npos);
+                int kIdx = -1;
+                if (!isBogey && !cm.anim.empty() && endsWithCI(cm.anim, ".kin")) {
+                    std::string kfp = findFile(cm.meshAsset.empty() ? assetDir : dirName(fp), cm.anim, *useB, *useR);
+                    if (kfp.empty()) kfp = findFile(assetDir, cm.anim, aByB, aByR);
+                    if (!kfp.empty()) kIdx = loadKinFile(kfp, cm.key, gGaugeIdx);
+                }
+                if (!fp.empty()) {
+                    std::unordered_map<std::string, AttPt> curAtts;
+                    loadImFile(fp, *useB, *useR, texC, wXf, isBogey, &curAtts, &outLocalAtts, isRoot, animDist, wheelDir, kIdx);
+                    for (const auto& akv : curAtts) {
+                        outAttsByKey[cm.key][akv.first] = akv.second;
+                        if (outWorldAtts.find(akv.first) == outWorldAtts.end())
+                            outWorldAtts[akv.first] = m4Mul(wXf, akv.second.xf);
+                        if (outOwner && outOwner->find(akv.first) == outOwner->end())
+                            (*outOwner)[akv.first] = i;
+                    }
+                    loadedCnt++;
+                } else {
+                    tzFileLog("MESH FILE MISS key=%s mesh=%s", cm.key.c_str(), cm.mesh.c_str());
+                    if (!isSubAsset) meshSkipped++;
                 }
             }
-            Mat4 wXf = m4Mul(m4Mul(parentXf, attXf), locMat(cm));
-            wMats[i] = wXf; done[i] = 1; any = true;
-            const std::unordered_map<std::string,std::string> *useB = &byB, *useR = &byR;
-            std::string fp = resolveMeshPath(cm, useB, useR);
-            bool isRoot = (cm.attParent.empty() && cm.att.empty()) || lm.find("invis") != std::string::npos;
-            int kIdx=-1;
-            if(!cm.anim.empty()&&endsWithCI(cm.anim,".kin")){
-                std::string kfp=findFile(cm.meshAsset.empty()?m.dir:dirName(fp),cm.anim,*useB,*useR);
-                if(kfp.empty()) kfp=findFile(m.dir,cm.anim,byB,byR);
-                if(!kfp.empty()) kIdx=loadKinFile(kfp,cm.key,gGaugeIdx);
+            if (!any) {
+                if (strictMode) { strictMode = false; continue; }
+                break;
             }
-            if(!fp.empty()) loadImFile(fp,*useB,*useR,texC,wXf,false,&attsByKey[cm.key],&atts,isRoot,0.0f,1.0f,kIdx);
-            else { tzFileLog("MESH FILE MISS key=%s mesh=%s", cm.key.c_str(), cm.mesh.c_str()); meshSkipped++; }
         }
-        if (!any) {
-            if (strictMode) { strictMode = false; continue; }
-            break;
-        }
-    }
+        return loadedCnt;
+    };
+
+    runMeshTable(m.dir, byB, byR, meshes, m4Id(), false, false, 0.0f, 1.0f, done, wMats, attsByKey, atts, worldAtts, &attOwner);
     if (g_cur.parts.empty() && !m.meshFile.empty()) {
         std::string fp = findFile(m.dir, m.meshFile, byB, byR);
-        if (!fp.empty()) loadImFile(fp, byB, byR, texC, m4Id(), false, nullptr, &atts, false);
+        if (!fp.empty()) {
+            std::unordered_map<std::string, AttPt> curAtts;
+            loadImFile(fp, byB, byR, texC, m4Id(), false, &curAtts, &atts, false);
+            for (const auto& akv : curAtts)
+                if (worldAtts.find(akv.first) == worldAtts.end()) worldAtts[akv.first] = akv.second.xf;
+        }
     }
-    int bogOk = 0;
-    { std::string _ak; for(const auto& _kv:atts){ if(!_ak.empty()) _ak+=","; _ak+=_kv.first; } tzFileLog("ATTS(%zu): %s",atts.size(),_ak.c_str()); }
-    int attOk = 0;
+    for (const auto& kw : worldAtts) atts[kw.first].xf = kw.second;
+
+    int bogOk = 0, attOk = 0;
+    { std::string _ak; for (const auto& _kv : atts) { if (!_ak.empty()) _ak += ","; _ak += _kv.first; } tzFileLog("ATTS(%zu): %s", atts.size(), _ak.c_str()); }
+
     for (int i = 0; i < (int)meshes.size(); ++i) {
         const CfgMesh& cm = meshes[i];
         for (const auto& cor : cm.coronas) {
             if (cor.kind != "attachment" || cor.defMesh.empty()) continue;
-            Mat4 aXf = m4Id(); bool ok = false;
-            auto ik = attsByKey.find(cm.key); if (ik != attsByKey.end()) { auto ia = ik->second.find(cor.att); if (ia != ik->second.end()) { aXf = ia->second.xf; ok = true; } }
-            if (!ok) { auto ia = atts.find(cor.att); if (ia != atts.end()) { aXf = ia->second.xf; ok = true; } }
+            Mat4 fullXf = m4Id(); bool ok = false;
+            auto ik = attsByKey.find(cm.key);
+            if (ik != attsByKey.end()) {
+                auto ia = ik->second.find(cor.att);
+                if (ia != ik->second.end()) { fullXf = m4Mul(wMats[i], ia->second.xf); ok = true; }
+            }
+            if (!ok) { auto iw = worldAtts.find(cor.att); if (iw != worldAtts.end()) { fullXf = iw->second; ok = true; } }
+            if (!ok) { auto ia = atts.find(cor.att); if (ia != atts.end()) { fullXf = ia->second.xf; ok = true; } }
             if (!ok) continue;
             auto imk = findKuidIt(cor.defMesh);
             if (imk == g_kuidMap.end()) { tzFileLog("ATT KUID MISS %s -> %s", cor.att.c_str(), cor.defMesh.c_str()); continue; }
-            std::unordered_map<std::string,std::string> ab, ar; indexDir(imk->second, "", ab, ar);
-            std::string acfg = findFile(imk->second, "config.txt", ab, ar), aIm;
-            if (!acfg.empty()) {
-                std::vector<CfgMesh> am; std::vector<CfgBog> abg; std::vector<CfgSmoke> asm_; parseConfigFull(acfg, am, abg, asm_);
-                for (const auto& x : am) {
-                    if (lowStr(x.mesh).find("shadow") != std::string::npos) continue;
-                    if (x.autoCreate || aIm.empty()) aIm = findFile(imk->second, x.mesh, ab, ar);
-                    if (x.autoCreate && !aIm.empty()) break;
+            std::unordered_map<std::string, std::string> ab, ar; indexDir(imk->second, "", ab, ar);
+            std::string acfg = findFile(imk->second, "config.txt", ab, ar);
+            std::vector<CfgMesh> am; std::vector<CfgBog> abg; std::vector<CfgSmoke> asm_;
+            if (!acfg.empty()) parseConfigFull(acfg, am, abg, asm_);
+            if (!am.empty()) {
+                std::vector<uint8_t> ad; std::vector<Mat4> aw;
+                std::unordered_map<std::string, std::unordered_map<std::string, AttPt>> aak;
+                std::unordered_map<std::string, AttPt> al; std::unordered_map<std::string, Mat4> awa;
+                if (runMeshTable(imk->second, ab, ar, am, fullXf, false, true, 0.0f, 1.0f, ad, aw, aak, al, awa, nullptr) > 0) attOk++;
+            } else {
+                for (const auto& kv : ab) if (endsWithCI(kv.first, ".im") && kv.first.find("shadow") == std::string::npos) {
+                    loadImFile(kv.second, ab, ar, texC, fullXf, false, nullptr, nullptr, false); attOk++; break;
                 }
             }
-            if (aIm.empty()) for (const auto& kv : ab) if (endsWithCI(kv.first, ".im") && kv.first.find("shadow") == std::string::npos) { aIm = kv.second; break; }
-            if (!aIm.empty()) { loadImFile(aIm, ab, ar, texC, m4Mul(done[i]?wMats[i]:m4Id(), aXf), false, nullptr, nullptr, false); attOk++; }
         }
     }
+
     for (const auto& bg : bogeys) {
-        auto ik = findKuidIt(bg.kuid); if (ik == g_kuidMap.end()) { tzFileLog("BOGEY KUID MISS slot=%d kuid=%s", bg.slot, bg.kuid.c_str()); continue; }
+        auto ik = findKuidIt(bg.kuid);
+        if (ik == g_kuidMap.end()) { tzFileLog("BOGEY KUID MISS slot=%d kuid=%s", bg.slot, bg.kuid.c_str()); continue; }
         std::unordered_map<std::string, std::string> bb, br; indexDir(ik->second, "", bb, br);
-        std::vector<CfgMesh> bm; std::vector<CfgBog> bd;
+        std::vector<CfgMesh> bm; std::vector<CfgBog> bd; std::vector<CfgSmoke> bSm;
         std::string bc = findFile(ik->second, "config.txt", bb, br);
-        std::vector<CfgSmoke> bSm; if (!bc.empty()) parseConfigFull(bc, bm, bd, bSm);
-        std::string bIm;
-        for (const auto& x : bm) if (x.autoCreate && endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
-        if (bIm.empty()) for (const auto& x : bm) if (endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
-        if (bIm.empty()) continue;
+        if (!bc.empty()) parseConfigFull(bc, bm, bd, bSm);
         Mat4 bXf = m4Trans(0, bg.slot == 0 ? 3.6f : -3.6f, 0);
-        auto ia = atts.end();
-        static const char* bCands[4][4]={{"a.bog0","a.bog_front","a.bogie0",nullptr},{"a.bog1","a.bog_rear","a.bogie1",nullptr},{"a.bog2","a.coupler0","a.couple0","a.limfront"},{"a.bog3","a.coupler1","a.couple1","a.limback"}};
-        if(bg.slot>=0&&bg.slot<4) for(int ck=0;ck<4&&bCands[bg.slot][ck];++ck){ ia=atts.find(bCands[bg.slot][ck]); if(ia!=atts.end()) break; }
-        if(ia==atts.end()) ia=atts.find("a.bog"+std::to_string(bg.slot));
-        if (ia != atts.end()) bXf = ia->second.xf;
+        static const char* bCands[4][4] = {{"a.bog0","a.bog_front","a.bogie0",nullptr},{"a.bog1","a.bog_rear","a.bogie1",nullptr},{"a.bog2","a.coupler0","a.couple0","a.limfront"},{"a.bog3","a.coupler1","a.couple1","a.limback"}};
+        bool gotAtt = false;
+        if (bg.slot >= 0 && bg.slot < 4) for (int ck = 0; ck < 4 && bCands[bg.slot][ck]; ++ck) {
+            auto iw = worldAtts.find(bCands[bg.slot][ck]);
+            if (iw != worldAtts.end()) { bXf = iw->second; gotAtt = true; break; }
+            auto ia = atts.find(bCands[bg.slot][ck]);
+            if (ia != atts.end()) { bXf = ia->second.xf; gotAtt = true; break; }
+        }
+        if (!gotAtt) {
+            std::string ak = "a.bog" + std::to_string(bg.slot);
+            auto iw = worldAtts.find(ak);
+            if (iw != worldAtts.end()) bXf = iw->second;
+            else { auto ia = atts.find(ak); if (ia != atts.end()) bXf = ia->second.xf; }
+        }
         if (bg.rev) bXf = m4Mul(bXf, m4RotZ(3.14159265f));
         float animDist = 0.0f;
         if (!bc.empty()) {
@@ -1103,13 +1214,25 @@ void ensureLoaded() {
             while (std::getline(af, al)) {
                 std::string tl = lowStr(trimStr(al));
                 if (tl.rfind("animdist", 0) == 0) {
-                    size_t sp = 8; while (sp < tl.size() && (tl[sp]==' '||tl[sp]=='\t')) sp++;
+                    size_t sp = 8; while (sp < tl.size() && (tl[sp] == ' ' || tl[sp] == '\t')) sp++;
                     animDist = std::strtof(tl.c_str() + sp, nullptr); break;
                 }
             }
         }
-        tzFileLog("BOGEY slot=%d rev=%d animdist=%.2f file=%s", bg.slot, bg.rev?1:0, animDist, bIm.c_str());
-        loadImFile(bIm, bb, br, texC, bXf, true, nullptr, nullptr, false, animDist, bg.rev ? -1.0f : 1.0f); bogOk++;
+        int bCnt = 0;
+        if (!bm.empty()) {
+            std::vector<uint8_t> bdone; std::vector<Mat4> bwm;
+            std::unordered_map<std::string, std::unordered_map<std::string, AttPt>> bak;
+            std::unordered_map<std::string, AttPt> bal; std::unordered_map<std::string, Mat4> bwa;
+            bCnt = runMeshTable(ik->second, bb, br, bm, bXf, true, true, animDist, bg.rev ? -1.0f : 1.0f, bdone, bwm, bak, bal, bwa, nullptr);
+        } else {
+            for (const auto& kv : bb) if (endsWithCI(kv.first, ".im") && kv.first.find("shadow") == std::string::npos) {
+                loadImFile(kv.second, bb, br, texC, bXf, true, nullptr, nullptr, false, animDist, bg.rev ? -1.0f : 1.0f);
+                bCnt++; break;
+            }
+        }
+        tzFileLog("BOGEY slot=%d rev=%d animdist=%.2f meshes=%d dir=%s", bg.slot, bg.rev ? 1 : 0, animDist, bCnt, baseName(ik->second).c_str());
+        if (bCnt > 0) bogOk++;
     }
     g_cur.ready = true; char buf[160];
     std::snprintf(buf, sizeof(buf), "%s | %.0ft | %zu mesh | %dK tri | %d bog | %d att%s", m.isLoco?"LOKO":"GERBONG", m.massKg/1000.0f, g_cur.parts.size(), g_cur.tris/1000, bogOk, attOk, g_curHasHorn?" | WAV":"");
@@ -1160,19 +1283,51 @@ void ensureLoaded() {
         return r;
     };
     g_cur.coronas.clear(); g_cur.smokeEmitters.clear(); g_cur.smokePuffs.clear();
-    for(int i=0;i<(int)meshes.size();++i){ const CfgMesh& cm=meshes[i];
-        for(const auto& cor:cm.coronas){ if(cor.kind!="corona") continue; Mat4 aXf=m4Id(); bool ok=false;
-            auto ik=attsByKey.find(cm.key); if(ik!=attsByKey.end()){ auto ia=ik->second.find(cor.att); if(ia!=ik->second.end()){ aXf=ia->second.xf; ok=true; } }
-            if(!ok){ auto ia=atts.find(cor.att); if(ia!=atts.end()){ aXf=ia->second.xf; ok=true; } }
-            if(!ok) for(const auto& kv:attsByKey){ auto ia=kv.second.find(cor.att); if(ia!=kv.second.end()){ aXf=ia->second.xf; ok=true; break; } }
-            if(!ok) continue;
-            Mat4 gl=tzToGl(m4Mul(done[i]?wMats[i]:m4Id(),aXf)); CoronaInst ci;
-            ci.pos[0]=g_cur.flip180?-gl.m[12]:gl.m[12]; ci.pos[1]=gl.m[13]; ci.pos[2]=g_cur.flip180?-gl.m[14]:gl.m[14];
-            ci.isFront=(ci.pos[2]<0.0f); ci.isSemboyan=(cor.att.find("sb_")!=std::string::npos);
-            ci.size=cor.size*(ci.isSemboyan?1.15f:0.78f); ci.directional=cor.directional;
-            if(!cor.texKuid.empty()){ TexInfo ti=loadKuidTex(cor.texKuid,"corona",texC); if(ti.ok){ci.texId=ti.id;ci.hasTex=true;} ci.col[0]=1.0f;ci.col[1]=0.86f;ci.col[2]=0.45f; }
-            else { ci.col[0]=1.0f;ci.col[1]=0.96f;ci.col[2]=0.84f; }
-            if(ci.isSemboyan){ ci.col[0]=0.25f;ci.col[1]=1.0f;ci.col[2]=0.45f; }
+    for (int i = 0; i < (int)meshes.size(); ++i) {
+        const CfgMesh& cm = meshes[i];
+        for (const auto& cor : cm.coronas) {
+            if (cor.kind != "corona") continue;
+            Mat4 fullXf = m4Id(); bool ok = false;
+            auto ik = attsByKey.find(cm.key);
+            if (ik != attsByKey.end()) {
+                auto ia = ik->second.find(cor.att);
+                if (ia != ik->second.end()) { fullXf = m4Mul(wMats[i], ia->second.xf); ok = true; }
+            }
+            if (!ok) {
+                auto iw = worldAtts.find(cor.att);
+                if (iw != worldAtts.end()) { fullXf = iw->second; ok = true; }
+            }
+            if (!ok) {
+                auto io = attOwner.find(cor.att);
+                if (io != attOwner.end()) {
+                    auto okm = attsByKey.find(meshes[io->second].key);
+                    if (okm != attsByKey.end()) {
+                        auto ia = okm->second.find(cor.att);
+                        if (ia != okm->second.end()) { fullXf = m4Mul(wMats[io->second], ia->second.xf); ok = true; }
+                    }
+                }
+            }
+            if (!ok) { tzFileLog("COR MISS mesh=%s att=%s", cm.key.c_str(), cor.att.c_str()); continue; }
+            Mat4 gl = tzToGl(fullXf); CoronaInst ci;
+            ci.pos[0] = g_cur.flip180 ? -gl.m[12] : gl.m[12];
+            ci.pos[1] = gl.m[13];
+            ci.pos[2] = g_cur.flip180 ? -gl.m[14] : gl.m[14];
+            ci.isFront = (ci.pos[2] < 0.0f);
+            ci.isSemboyan = (cor.att.find("sb_") != std::string::npos);
+            ci.size = cor.size * (ci.isSemboyan ? 1.15f : 0.78f);
+            ci.directional = cor.directional;
+            if (!cor.texKuid.empty()) {
+                TexInfo ti = loadKuidTex(cor.texKuid, "corona", texC);
+                if (ti.ok) { ci.texId = ti.id; ci.hasTex = true; }
+                ci.col[0] = 1.0f; ci.col[1] = 0.86f; ci.col[2] = 0.45f;
+            } else if (!cor.texStr.empty()) {
+                TexInfo ti = loadTrainzTex(cor.texStr, m.dir, byB, byR, texC);
+                if (ti.ok) { ci.texId = ti.id; ci.hasTex = true; }
+                ci.col[0] = 1.0f; ci.col[1] = 0.94f; ci.col[2] = 0.78f;
+            } else {
+                ci.col[0] = 1.0f; ci.col[1] = 0.96f; ci.col[2] = 0.84f;
+            }
+            if (ci.isSemboyan) { ci.col[0] = 0.25f; ci.col[1] = 1.0f; ci.col[2] = 0.45f; }
             g_cur.coronas.push_back(ci);
         }
     }
@@ -1189,7 +1344,7 @@ void ensureLoaded() {
         }
         if(!added){ SmokeEmit em; em.pos[0]=0;em.pos[1]=4.15f;em.pos[2]=-1.8f; if(stx.ok){em.texId=stx.id;em.hasTex=true;} g_cur.smokeEmitters.push_back(em); }
     }
-    tzFileLog("FX v0.9.0a | kins=%d | coronas=%d | smokeEmit=%d",(int)g_cur.kins.size(),(int)g_cur.coronas.size(),(int)g_cur.smokeEmitters.size());
+    tzFileLog("FX v0.9.3a | kins=%d | coronas=%d | smokeEmit=%d",(int)g_cur.kins.size(),(int)g_cur.coronas.size(),(int)g_cur.smokeEmitters.size());
     for(size_t ci=0;ci<g_cur.coronas.size()&&ci<12;++ci){ const auto& cr=g_cur.coronas[ci]; tzFileLog("COR#%d pos=%.2f,%.2f,%.2f sz=%.2f f=%d sb=%d tx=%d",(int)ci,cr.pos[0],cr.pos[1],cr.pos[2],cr.size,cr.isFront?1:0,cr.isSemboyan?1:0,cr.hasTex?1:0); }
     g_hasEngSpec=false; float mKg=84000.0f, eMax=0.0f, eAcc=0.0f, eDec=0.0f, eDrg=0.0011f;
     auto rdKeyVal=[](const std::string& p,const char* want,float& out)->bool{
@@ -1520,9 +1675,9 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
             }
         }
         if(g_sim.headlightOn&&!g_cur.coronas.empty()){ glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUniform1i(uFxAdd,1);
-            for(const auto& ci:g_cur.coronas){ float fzS=ci.isFront?-1.0f:1.0f; float wp[3]={ci.pos[0],ci.pos[1]+0.38f+yOff,ci.pos[2]+tz+fzS*0.24f};
+            for(const auto& ci:g_cur.coronas){ float fzS=ci.isFront?-1.0f:1.0f; float wp[3]={ci.pos[0],ci.pos[1]+0.38f+yOff,ci.pos[2]+tz};
                 float dx=cam[0]-wp[0],dy=cam[1]-wp[1],dz=cam[2]-wp[2],d2=dx*dx+dy*dy+dz*dz; if(d2<0.45f) continue;
-                float dl=std::sqrt(d2); wp[0]+=dx/dl*0.22f; wp[1]+=dy/dl*0.12f; wp[2]+=dz/dl*0.22f;
+                float dl=std::sqrt(d2); wp[0]+=dx/dl*0.06f; wp[1]+=dy/dl*0.04f; wp[2]+=dz/dl*0.06f;
                 float fdot=(dz*fzS)/dl; if(ci.directional && fdot<-0.45f) continue;
                 float angF=ci.directional?std::clamp((fdot+0.45f)/0.85f,0.30f,1.0f):1.0f;
                 float bo=angF*(ci.isSemboyan?0.85f:((ci.isFront&&g_sim.rev>=1)||(!ci.isFront&&g_sim.rev==0)||(studio&&ci.isFront)?1.0f:0.35f));
@@ -1533,7 +1688,6 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
         }
         if(g_sim.headlightOn && (studio || g_camMode != 1)){
             bool hlFwd=(g_sim.rev!=0); float dzF=hlFwd?-1.0f:1.0f;
-            float topL[2][3]={{-0.16f,3.22f,dzF*4.82f},{0.16f,3.22f,dzF*4.82f}};
             int nTop=0; float topS[4][3];
             for(const auto& ci:g_cur.coronas){
                 if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
@@ -1541,24 +1695,18 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
                 }
             }
             if(nTop==0){
-                for(int k=0;k<2;++k){
-                    topS[k][0]=topL[k][0]; topS[k][1]=topL[k][1]+0.38f+yOff; topS[k][2]=topL[k][2]+tz;
-                    float dx=cam[0]-topS[k][0],dy=cam[1]-topS[k][1],dz=cam[2]-topS[k][2],d2=dx*dx+dy*dy+dz*dz;
-                    if(d2>0.4f&&(dz*dzF)/std::sqrt(d2)>-0.30f){
-                        float dl=std::sqrt(d2), px[3]={topS[k][0]+dx/dl*0.20f,topS[k][1]+dy/dl*0.12f,topS[k][2]+dz/dl*0.22f};
-                        glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUniform1i(uFxAdd,1); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0);
-                        glUniform3fv(uFxPos,1,px); glUniform1f(uFxSz,0.48f); glUniform4f(uFxCol,1.0f,0.92f,0.68f,0.85f); glDrawArrays(GL_TRIANGLES,0,6);
-                        glUniform1f(uFxSz,1.15f); glUniform4f(uFxCol,1.0f,0.84f,0.50f,0.16f); glDrawArrays(GL_TRIANGLES,0,6);
+                for(const auto& ci:g_cur.coronas){
+                    if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>0.5f&&nTop<4){
+                        topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz; nTop++;
                     }
                 }
-                nTop=2;
             }
-            if(!studio&&g_camMode!=1&&g_bmProg&&g_bmCnt>0){
+            if(nTop>0&&!studio&&g_camMode!=1&&g_bmProg&&g_bmCnt>0){
                 float cx=0,cy=0,cz=0; for(int k=0;k<nTop;++k){ cx+=topS[k][0]; cy+=topS[k][1]; cz+=topS[k][2]; }
                 cx/=nTop; cy/=nTop; cz/=nTop;
                 float dyB=-0.11f, dlB=std::sqrt(1.0f+dyB*dyB), bD[3]={0.0f,dyB/dlB,dzF/dlB};
                 float bR[3]={-dzF,0.0f,0.0f}, bU[3]={0.0f,dzF*bD[2],-dzF*bD[1]};
-                float ori[3]={cx,cy,cz+dzF*0.18f};
+                float ori[3]={cx,cy,cz};
                 glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUseProgram(g_bmProg); glBindVertexArray(g_bmVao);
                 glUniformMatrix4fv(uBmVP,1,GL_FALSE,vp16); glUniform3fv(uBmCam,1,cam);
                 glUniform3fv(uBmOri,1,ori); glUniform3fv(uBmR,1,bR); glUniform3fv(uBmU,1,bU); glUniform3fv(uBmD,1,bD);
