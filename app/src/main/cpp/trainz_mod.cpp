@@ -1791,19 +1791,22 @@ static void trainzDrawShadowOne(GLint uShLS, GLint uShModel, const float* ls16, 
     glBindVertexArray(0); glEnable(GL_CULL_FACE);
 }
 void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz) {
-    bool studio = (yOff < -0.1f); std::vector<int> list = buildDrawList(studio);
-    if (list.empty()) { trainzDrawShadowOne(uShLS, uShModel, ls16, yOff, tz); return; }
+    bool studio = (yOff < -0.1f);
+    bool svPO = g_poseOn; TrainzPose svP = g_pose; if (studio) g_poseOn = false;
+    std::vector<int> list = buildDrawList(studio);
+    if (list.empty()) { trainzDrawShadowOne(uShLS, uShModel, ls16, yOff, tz); g_poseOn=svPO; g_pose=svP; return; }
     prepConsistFrame(list, studio);
     std::vector<float> oz; float zc=0.0f; computeOffsets(list, oz, zc);
     float baseTz = (studio && list.size()>1) ? (tz-zc) : tz;
     stashCur(); g_inConsistDraw=true;
     for (size_t i=0; i<list.size(); ++i) {
         auto it=g_modCache.find(list[i]); if(it==g_modCache.end()||!it->second.ready) continue;
+        TrainzPose cp=svP; if(!studio&&svPO&&g_carPoseFn) g_carPoseFn(oz[i]-oz[0], cp); g_pose=cp;
         std::swap(g_cur, it->second);
         trainzDrawShadowOne(uShLS, uShModel, ls16, yOff, baseTz+oz[i]);
         std::swap(g_cur, it->second);
     }
-    g_inConsistDraw=false; restoreCur(list[0]);
+    g_poseOn=svPO; g_pose=svP; g_inConsistDraw=false; restoreCur(list[0]);
 }
 static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* ls16,
     const float* sunDir3, const float* sunCol3, const float* fogCol3,
