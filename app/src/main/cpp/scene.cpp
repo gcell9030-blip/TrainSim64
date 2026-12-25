@@ -485,6 +485,35 @@ int poles = hi ? 6 : 4;
     if (g_app.selectedMod < 0) drawTrain(mp, tz, 0.0f, g_app.selectedTrain);
 }
 
+void drawSvSplines(bool hiSel) {
+    const auto& sv = g_app.sv;
+    for (size_t si=0; si<sv.spSegs.size(); ++si) {
+        const auto& sg=sv.spSegs[si]; int ia=svNFind(sv.spNodes,sg.a), ib=svNFind(sv.spNodes,sg.b); if(ia<0||ib<0) continue;
+        float clen=std::hypot(sv.spNodes[ib].x-sv.spNodes[ia].x, sv.spNodes[ib].z-sv.spNodes[ia].z); bool sel=(hiSel && (int)si==sv.spSelSeg);
+        int steps=std::clamp((int)std::ceil(clen/2.8f),4,24); float x0=0,z0=0,fx=0,fz=1,cl=0; if(!svEvalG(sv.spNodes,sv.spSegs,sg,0,x0,z0,fx,fz,cl)) continue;
+        float acc=0.f; for (int k=1; k<=steps; ++k) {
+            float x1=0,z1=0,fx1=0,fz1=1; svEvalG(sv.spNodes,sv.spSegs,sg,k/(float)steps,x1,z1,fx1,fz1,cl);
+            float dx=x1-x0,dz=z1-z0,L=std::hypot(dx,dz); if (L>0.05f) {
+                float sx=dx/L,sz=dz/L,mx=(x0+x1)*0.5f,mz=(z0+z1)*0.5f,yo=(k&1)*0.003f+(si&3)*0.005f;
+                if (sg.style==0) { drawMesh(true,g_cube,matSegBox(mx,0.06f+yo,mz,sx,sz,5.2f,0.12f,L+0.12f),sel?0.36f:0.23f,sel?0.36f:0.24f,sel?0.30f:0.27f,0.08f,0,sel?0.3f:0.f);
+                    for(acc+=L;acc>=6.f;acc-=6.f){float u=std::clamp(1.f-(acc-6.f)/L,0.f,1.f);drawMesh(true,g_cube,matSegBox(x0+dx*u,0.13f,z0+dz*u,sx,sz,0.16f,0.03f,2.2f),0.90f,0.90f,0.86f,0.1f);} }
+                else if (sg.style==1) { drawMesh(true,g_cube,matSegBox(mx,1.25f,mz,sx,sz,0.06f,0.06f,L+0.18f),sel?1.f:0.50f,sel?0.8f:0.54f,sel?0.2f:0.58f,0.5f);
+                    drawMesh(true,g_cube,matSegBox(mx,0.75f,mz,sx,sz,0.05f,0.05f,L+0.18f),0.46f,0.50f,0.54f,0.5f);
+                    for(acc+=L;acc>=4.f;acc-=4.f){float u=std::clamp(1.f-(acc-4.f)/L,0.f,1.f);drawMesh(true,g_cyl,matSegBox(x0+dx*u,0.75f,z0+dz*u,sx,sz,0.12f,1.5f,0.12f),0.36f,0.34f,0.32f,0.3f);} }
+                else if (sg.style==2) { drawMesh(true,g_cube,matSegBox(mx,6.2f,mz,sx,sz,0.05f,0.05f,L+0.18f),0.14f,0.14f,0.16f,0.6f);
+                    for(acc+=L;acc>=20.f;acc-=20.f){float u=std::clamp(1.f-(acc-20.f)/L,0.f,1.f),px=x0+dx*u,pz=z0+dz*u;drawMesh(true,g_cyl,matSegBox(px,3.4f,pz,sx,sz,0.26f,6.8f,0.26f),0.42f,0.40f,0.36f,0.25f);drawMesh(true,g_cube,matSegBox(px,6.2f,pz,sx,sz,2.6f,0.18f,0.18f),0.42f,0.40f,0.36f,0.25f);} }
+                else { drawMesh(true,g_cube,matSegBox(mx,0.475f+yo,mz,sx,sz,3.4f,0.95f,L+0.60f),sel?0.66f:0.58f,sel?0.64f:0.58f,sel?0.48f:0.56f,0.1f,0,sel?0.25f:0.f);
+                    drawMesh(true,g_cube,matSegBox(mx-sz*1.55f,0.96f,mz+sx*1.55f,sx,sz,0.18f,0.04f,L+0.40f),0.96f,0.78f,0.16f,0.2f); drawMesh(true,g_cube,matSegBox(mx+sz*1.55f,0.96f,mz-sx*1.55f,sx,sz,0.18f,0.04f,L+0.40f),0.96f,0.78f,0.16f,0.2f); }
+            } x0=x1; z0=z1;
+        }
+    }
+    for (const auto& n : sv.spNodes) {
+        bool rd = false;
+        for (const auto& g : sv.spSegs) if (g.style==0 && (g.a==n.id || g.b==n.id)) { rd = true; break; }
+        if (rd) drawMesh(true, g_cyl, matBox(n.x, 0.0595f, n.z, 5.2f, 0.119f, 5.2f), 0.23f, 0.24f, 0.27f, 0.08f, 0, 0.0f);
+    }
+}
+
 void drawSurveyorWorld() {
     svEnsureStarter(g_app.sv); const auto& sv = g_app.sv;
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
@@ -519,26 +548,7 @@ void drawSurveyorWorld() {
             } x0=x1; z0=z1;
         }
     }
-    for (size_t si=0; si<sv.spSegs.size(); ++si) {
-        const auto& sg=sv.spSegs[si]; int ia=svNFind(sv.spNodes,sg.a), ib=svNFind(sv.spNodes,sg.b); if(ia<0||ib<0) continue;
-        float clen=std::hypot(sv.spNodes[ib].x-sv.spNodes[ia].x, sv.spNodes[ib].z-sv.spNodes[ia].z); bool sel=((int)si==sv.spSelSeg);
-        int steps=std::clamp((int)std::ceil(clen/2.8f),4,24); float x0=0,z0=0,fx=0,fz=1,cl=0; if(!svEvalG(sv.spNodes,sv.spSegs,sg,0,x0,z0,fx,fz,cl)) continue;
-        float acc=0.f; for (int k=1; k<=steps; ++k) {
-            float x1=0,z1=0,fx1=0,fz1=1; svEvalG(sv.spNodes,sv.spSegs,sg,k/(float)steps,x1,z1,fx1,fz1,cl);
-            float dx=x1-x0,dz=z1-z0,L=std::hypot(dx,dz); if (L>0.05f) {
-                float sx=dx/L,sz=dz/L,mx=(x0+x1)*0.5f,mz=(z0+z1)*0.5f,yo=(k&1)*0.003f+(si&3)*0.005f;
-                if (sg.style==0) { drawMesh(true,g_cube,matSegBox(mx,0.06f+yo,mz,sx,sz,5.2f,0.12f,L+0.70f),sel?0.36f:0.18f,sel?0.36f:0.19f,sel?0.30f:0.21f,0.08f,0,sel?0.3f:0.f);
-                    for(acc+=L;acc>=6.f;acc-=6.f){float u=std::clamp(1.f-(acc-6.f)/L,0.f,1.f);drawMesh(true,g_cube,matSegBox(x0+dx*u,0.13f,z0+dz*u,sx,sz,0.16f,0.03f,2.2f),0.90f,0.90f,0.86f,0.1f);} }
-                else if (sg.style==1) { drawMesh(true,g_cube,matSegBox(mx,1.25f,mz,sx,sz,0.06f,0.06f,L+0.18f),sel?1.f:0.50f,sel?0.8f:0.54f,sel?0.2f:0.58f,0.5f);
-                    drawMesh(true,g_cube,matSegBox(mx,0.75f,mz,sx,sz,0.05f,0.05f,L+0.18f),0.46f,0.50f,0.54f,0.5f);
-                    for(acc+=L;acc>=4.f;acc-=4.f){float u=std::clamp(1.f-(acc-4.f)/L,0.f,1.f);drawMesh(true,g_cyl,matSegBox(x0+dx*u,0.75f,z0+dz*u,sx,sz,0.12f,1.5f,0.12f),0.36f,0.34f,0.32f,0.3f);} }
-                else if (sg.style==2) { drawMesh(true,g_cube,matSegBox(mx,6.2f,mz,sx,sz,0.05f,0.05f,L+0.18f),0.14f,0.14f,0.16f,0.6f);
-                    for(acc+=L;acc>=20.f;acc-=20.f){float u=std::clamp(1.f-(acc-20.f)/L,0.f,1.f),px=x0+dx*u,pz=z0+dz*u;drawMesh(true,g_cyl,matSegBox(px,3.4f,pz,sx,sz,0.26f,6.8f,0.26f),0.42f,0.40f,0.36f,0.25f);drawMesh(true,g_cube,matSegBox(px,6.2f,pz,sx,sz,2.6f,0.18f,0.18f),0.42f,0.40f,0.36f,0.25f);} }
-                else { drawMesh(true,g_cube,matSegBox(mx,0.475f+yo,mz,sx,sz,3.4f,0.95f,L+0.60f),sel?0.66f:0.58f,sel?0.64f:0.58f,sel?0.48f:0.56f,0.1f,0,sel?0.25f:0.f);
-                    drawMesh(true,g_cube,matSegBox(mx-sz*1.55f,0.96f,mz+sx*1.55f,sx,sz,0.18f,0.04f,L+0.40f),0.96f,0.78f,0.16f,0.2f); drawMesh(true,g_cube,matSegBox(mx+sz*1.55f,0.96f,mz-sx*1.55f,sx,sz,0.18f,0.04f,L+0.40f),0.96f,0.78f,0.16f,0.2f); }
-            } x0=x1; z0=z1;
-        }
-    }
+    drawSvSplines(true);
     float rb = std::clamp(sv.dist * 0.017f, 0.75f, 2.3f);
     for (const auto& n : sv.nodes) { if (std::hypot(n.x-sv.camX,n.z-sv.camZ)>460.f) continue;
         bool sel=(n.id==sv.selNode), jnc=(svNDeg(sv.segs,n.id)>=3); float r=sel?1.f:(jnc?0.24f:0.96f),g=sel?0.80f:(jnc?0.94f:0.98f),b=sel?0.18f:(jnc?0.56f:1.f),em=sel?2.f:(jnc?1.4f:0.9f),rad=rb*(sel?1.24f:(jnc?1.12f:1.f));
@@ -844,6 +854,9 @@ void sceneRenderFrame(float dt) {
         { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
     } else if (surveyor) {
         drawSurveyorWorld();
+        if (g_app.selectedMod >= 0)
+            trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
+                rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, 0.0f);
         drawSvObjs(true);
     } else {
         drawWorld(true, tz);
@@ -851,6 +864,7 @@ void sceneRenderFrame(float dt) {
             trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
                 rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz);
         drawSvObjs(false);
+        drawSvSplines(false);
     }
 
     if (g_msaaActive) {
