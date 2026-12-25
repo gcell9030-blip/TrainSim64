@@ -631,7 +631,7 @@ void loadImFile(const std::string& path,
         }
         g_cur.parts.resize(startPart); return;
     }
-    if (isBogey && boneMap.empty() && hasInfo && minZ < -0.15f && minZ > -0.75f)
+    if (isBogey && boneMap.empty() && hasInfo && minZ < -0.05f && minZ > -1.2f)
         for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].tyExtra += -minZ;
     g_cur.tris += fileTris;
     TZLOG("IM loaded %s tris=%d bones=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, (int)boneMap.size(), minZ, maxZ);
@@ -1530,11 +1530,11 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
         }
         if(g_sim.headlightOn){
             bool hlFwd=(g_sim.rev!=0); float dzF=hlFwd?-1.0f:1.0f;
-            float topL[2][3]={{-0.16f,3.24f,dzF*4.75f},{0.16f,3.24f,dzF*4.75f}};
+            float topL[2][3]={{-0.16f,3.22f,dzF*5.05f},{0.16f,3.22f,dzF*5.05f}};
             int nTop=0; float topS[4][3];
             for(const auto& ci:g_cur.coronas){
                 if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
-                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz+dzF*0.26f; nTop++;
+                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz+dzF*0.42f; nTop++;
                 }
             }
             if(nTop==0){
