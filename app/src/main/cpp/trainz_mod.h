@@ -19,6 +19,7 @@ const char* trainzGetActiveName();
 bool trainzHasModHorn();
 void trainzSyncAudio(int notch0to8, bool driving, bool hornHeld, bool muted);
 void trainzRequestLoad(int traincarIdx);
+void trainzSetSimState(float dt, bool headlightOn, int rev02, int thr08, int dyn08, int trn04, int ind0100, float speedMps, float mrPsi, float eqPsi, float tpPsi, float bcPsi, bool hornOn, bool inDrive);
 int trainzGetCabCamCount();
 int trainzGetCabCamIdx();
 bool trainzCycleCabCam();

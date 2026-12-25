@@ -46,11 +46,26 @@ struct CabCam { float pos[3] = {0,0,0}; float yaw = 0.0f, pitch = 0.0f; };
 struct MeshPart {
     GLuint vao = 0, vbo = 0, ibo = 0, texId = 0; GLsizei indexCount = 0;
     bool hasTex = false; int alphaMode = 0;
+    int kinIdx=-1, kinBone=-1; std::string boneName;
+    Mat4 worldTz={{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}}, localBoneTz={{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}};
     float opacity = 1.0f, baseCol[3] = {0.75f, 0.75f, 0.78f}, tyExtra = 0.0f, wheelRadius = 0.47f, wheelDir = 1.0f;
     bool isWheel = false;
     Mat4 glXf;
 };
+
+struct CfgCorona { std::string kind, att, texKuid; float size=0.45f; bool directional=true; };
+struct CfgSmoke { std::string att, texStr; float rate=6, velocity=2, minSize=0.25f, maxSize=1.6f, life=1.6f, col[4]={0.26f,0.26f,0.28f,0.42f}; };
+struct KinKey { float tx=0,ty=0,tz=0,qx=0,qy=0,qz=0,qw=1; };
+struct KinAnim { int numFrames=0,fps=30,mode=0; std::vector<std::string> bones; std::unordered_map<std::string,int> boneMap; std::vector<KinKey> keys; std::vector<Mat4> invBind; };
+struct CoronaInst { float pos[3]={0,0,0}, size=0.45f, col[3]={1,0.96f,0.85f}; bool isFront=true, directional=true, isSemboyan=false, hasTex=false; GLuint texId=0; };
+struct SmokeEmit { float pos[3]={0,4.1f,-1.5f}, rate=6, velocity=2.2f, minSize=0.28f, maxSize=1.8f, life=1.6f, col[4]={0.25f,0.25f,0.27f,0.42f}, acc=0; GLuint texId=0; bool hasTex=false; };
+struct SmokePuff { float pos[3]={0,0,0}, vel[3]={0,0,0}, age=0, life=1.6f, s0=0.28f, s1=1.8f, col[4]={0.25f,0.25f,0.27f,0.42f}; GLuint texId=0; bool hasTex=false; };
+struct TzSimState { float dt=0.016f, simTime=0, speedMps=0, mrPsi=136, eqPsi=90, tpPsi=90, bcPsi=0; int rev=2, thr=0, dyn=0, trn=0, ind=0; bool headlightOn=true, hornOn=false, inDrive=false; };
+static TzSimState g_sim;
+static GLuint g_fxProg=0, g_fxVao=0, g_fxVbo=0;
+static GLint uFxVP=-1, uFxPos=-1, uFxR=-1, uFxU=-1, uFxSz=-1, uFxCol=-1, uFxTex=-1, uFxHasTex=-1, uFxAdd=-1;
 struct LoadedMod {
+    std::vector<KinAnim> kins; std::vector<CoronaInst> coronas; std::vector<SmokeEmit> smokeEmitters; std::vector<SmokePuff> smokePuffs;
     bool flip180 = true;
     std::vector<CabCam> cabCams;
     int cabCamIdx = 0; int idx = -1, tris = 0; bool ready = false; std::vector<MeshPart> parts; std::vector<GLuint> textures; } g_cur;
@@ -152,48 +167,54 @@ bool decodeImageFile(const std::string& path, int maxDim, std::vector<uint8_t>& 
 }
 struct TexInfo { GLuint id = 0; bool ok = false, hasAlpha = false; int alphaHint = 0; };
 TexInfo loadTrainzTex(const std::string& matTexPath, const std::string& imDir,
-    const std::unordered_map<std::string, std::string>& byB, const std::unordered_map<std::string, std::string>& byR,
-    std::unordered_map<std::string, TexInfo>& cache) {
-    std::string stem = stripExtCI(baseName(matTexPath), ".texture"), key = lowStr(imDir + "|" + stem);
-    auto it = cache.find(key); if (it != cache.end()) return it->second;
-    TexInfo out; std::string primary, alphaFile; bool tileS = true, tileT = true;
-    std::string txtPath = findFile(imDir, stem + ".texture.txt", byB, byR);
+    const std::unordered_map<std::string,std::string>& byB, const std::unordered_map<std::string,std::string>& byR,
+    std::unordered_map<std::string,TexInfo>& cache) {
+    std::string stem=stripExtCI(baseName(matTexPath),".texture"), key=lowStr(imDir+"|"+stem);
+    auto it=cache.find(key); if (it!=cache.end()) return it->second;
+    TexInfo out; std::string primary, alphaFile; bool tileS=true, tileT=true;
+    std::string txtPath=findFile(imDir, stem+".texture.txt", byB, byR);
     if (!txtPath.empty()) {
-        std::ifstream f(txtPath); std::string line, td = dirName(txtPath);
+        std::ifstream f(txtPath); std::string line, td=dirName(txtPath);
         while (std::getline(f, line)) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            line = trimStr(line); size_t eq = line.find('='); if (eq == std::string::npos) continue;
-            std::string k = lowStr(trimStr(line.substr(0, eq))), v = trimStr(line.substr(eq + 1));
-            if (k == "primary") primary = findFile(td, v, byB, byR);
-            else if (k == "alpha") alphaFile = findFile(td, v, byB, byR);
-            else if (k == "alphahint") { std::string lv = lowStr(v); out.alphaHint = lv.find("semi") != std::string::npos ? 2 : (lv.find("mask") != std::string::npos ? 1 : 0); }
-            else if (k == "tile") { std::string lv = lowStr(v); tileS = lv.find('s') != std::string::npos; tileT = lv.find('t') != std::string::npos; }
+            if (!line.empty() && line.back()=='\r') line.pop_back();
+            line=trimStr(line); size_t eq=line.find('='); if (eq==std::string::npos) continue;
+            std::string k=lowStr(trimStr(line.substr(0,eq))), v=trimStr(line.substr(eq+1));
+            if (k=="primary") primary=findFile(td,v,byB,byR);
+            else if (k=="alpha") alphaFile=findFile(td,v,byB,byR);
+            else if (k=="alphahint") { std::string lv=lowStr(v); out.alphaHint=lv.find("semi")!=std::string::npos?2:(lv.find("mask")!=std::string::npos?1:0); }
+            else if (k=="tile") { std::string lv=lowStr(v); tileS=lv.find('s')!=std::string::npos; tileT=lv.find('t')!=std::string::npos; }
         }
-    } else for (const char* ex : {".tga", ".png", ".jpg", ".jpeg", ".bmp"}) {
-        std::string f = findFile(imDir, stem + ex, byB, byR); if (!f.empty()) { primary = f; break; }
+    } else for (const char* ex : {".tga",".png",".jpg",".jpeg",".bmp"}) {
+        std::string f=findFile(imDir, stem+ex, byB, byR); if (!f.empty()) { primary=f; break; }
     }
-    if (primary.empty()) { cache[key] = out; return out; }
-    std::vector<uint8_t> rgba; int w = 0, h = 0; bool anyTrans = false;
-    if (!decodeImageFile(primary, 512, rgba, w, h, anyTrans)) { cache[key] = out; return out; }
-    if (!alphaFile.empty() && lowStr(alphaFile) != lowStr(primary)) {
-        std::vector<uint8_t> argba; int aw = 0, ah = 0; bool aT = false;
-        if (decodeImageFile(alphaFile, 512, argba, aw, ah, aT) && aw > 0 && ah > 0)
-            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-                uint8_t a = argba[((size_t)(ah==h?y:y*ah/h)*aw + (aw==w?x:x*aw/w))*4];
-                rgba[((size_t)y*w+x)*4+3] = a; if (a < 245) anyTrans = true;
+    if (primary.empty()) { cache[key]=out; return out; }
+    std::vector<uint8_t> rgba; int w=0, h=0; bool anyTrans=false;
+    if (!decodeImageFile(primary, 512, rgba, w, h, anyTrans)) { cache[key]=out; return out; }
+    if (!alphaFile.empty() && lowStr(alphaFile)!=lowStr(primary)) {
+        std::vector<uint8_t> argba; int aw=0, ah=0; bool aT=false;
+        if (decodeImageFile(alphaFile, 512, argba, aw, ah, aT) && aw>0 && ah>0)
+            for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+                uint8_t a=argba[((size_t)(ah==h?y:y*ah/h)*aw+(aw==w?x:x*aw/w))*4];
+                rgba[((size_t)y*w+x)*4+3]=a; if (a<245) anyTrans=true;
             }
     }
-    out.hasAlpha = anyTrans; if (anyTrans && out.alphaHint == 0) out.alphaHint = 1;
-    GLuint tid = 0; glGenTextures(1, &tid); glBindTexture(GL_TEXTURE_2D, tid);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    std::string ls=lowStr(stem);
+    bool nameSemi=(ls.find("kaca")!=std::string::npos||ls.find("glass")!=std::string::npos||ls.find("window")!=std::string::npos||ls.find("windshield")!=std::string::npos||ls.find("corona")!=std::string::npos||ls.find("flare")!=std::string::npos||ls.find("smoke")!=std::string::npos||ls.find("glow")!=std::string::npos);
+    size_t totPx=(size_t)w*(size_t)h, transPx=0, semiPx=0;
+    for (size_t i=0;i<totPx;++i) { uint8_t a=rgba[i*4+3]; if (a<245) { transPx++; if (a>12) semiPx++; } }
+    out.hasAlpha=anyTrans||(transPx>0);
+    if (out.hasAlpha && (nameSemi || (out.alphaHint==0 && semiPx>totPx/250 && semiPx*4>transPx))) out.alphaHint=2;
+    else if (out.hasAlpha && out.alphaHint==0) out.alphaHint=1;
+    GLuint tid=0; glGenTextures(1,&tid); glBindTexture(GL_TEXTURE_2D,tid);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
     glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, tileS ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tileT ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glBindTexture(GL_TEXTURE_2D, 0);
-    out.id = tid; out.ok = true; g_cur.textures.push_back(tid); cache[key] = out; return out;
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,tileS?GL_REPEAT:GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,tileT?GL_REPEAT:GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,4); glBindTexture(GL_TEXTURE_2D,0);
+    out.id=tid; out.ok=true; g_cur.textures.push_back(tid); cache[key]=out; return out;
 }
 void parseAtch(const uint8_t* p, size_t sz, std::unordered_map<std::string, AttPt>& out) {
     if (sz < 8) return;
@@ -289,11 +310,126 @@ void parseSkel(const uint8_t* p, size_t sz, std::unordered_map<std::string, Mat4
         if (off <= prev) break;
     }
 }
+
+static Mat4 tzQToMat(float x,float y,float z,float w,float tx,float ty,float tz){
+    float l=std::sqrt(x*x+y*y+z*z+w*w); if(l>1e-6f){x/=l;y/=l;z/=l;w/=l;}else{x=y=z=0;w=1;}
+    Mat4 r=m4Id(); float xx=x*x,yy=y*y,zz=z*z,xy=x*y,xz=x*z,yz=y*z,wx=w*x,wy=w*y,wz=w*z;
+    r.m[0]=1-2*(yy+zz); r.m[1]=2*(xy+wz); r.m[2]=2*(xz-wy);
+    r.m[4]=2*(xy-wz); r.m[5]=1-2*(xx+zz); r.m[6]=2*(yz+wx);
+    r.m[8]=2*(xz+wy); r.m[9]=2*(yz-wx); r.m[10]=1-2*(xx+yy);
+    r.m[12]=tx; r.m[13]=ty; r.m[14]=tz; return r;
+}
+static Mat4 m4InvRigid(const Mat4& a){
+    Mat4 r=m4Id();
+    r.m[0]=a.m[0]; r.m[1]=a.m[4]; r.m[2]=a.m[8];
+    r.m[4]=a.m[1]; r.m[5]=a.m[5]; r.m[6]=a.m[9];
+    r.m[8]=a.m[2]; r.m[9]=a.m[6]; r.m[10]=a.m[10];
+    float tx=a.m[12],ty=a.m[13],tz=a.m[14];
+    r.m[12]=-(r.m[0]*tx+r.m[4]*ty+r.m[8]*tz);
+    r.m[13]=-(r.m[1]*tx+r.m[5]*ty+r.m[9]*tz);
+    r.m[14]=-(r.m[2]*tx+r.m[6]*ty+r.m[10]*tz); return r;
+}
+static void parseKinSkelBones(const uint8_t* p,size_t sz,size_t& off,int depth,std::vector<std::string>& out){
+    if(depth>32||out.size()>=256) return;
+    while(off+8<=sz&&out.size()<256){
+        if(std::memcmp(p+off,"BONE",4)!=0) break;
+        uint32_t csz=rdU32(p+off+4); off+=8;
+        if((uint64_t)off+csz>sz||csz<12) break;
+        size_t bEnd=off+csz, q=off+4;
+        if(q+4>bEnd){off=bEnd; continue;}
+        uint32_t nlen=rdU32(p+q); q+=4; size_t adv=((size_t)nlen+3u)&~3u;
+        if(nlen>256||q+adv+4>bEnd){off=bEnd; continue;}
+        std::string nm((const char*)(p+q),nlen); while(!nm.empty()&&nm.back()=='\0') nm.pop_back(); q+=adv;
+        uint32_t nCh=rdU32(p+q); q+=4; out.push_back(lowStr(nm));
+        for(uint32_t ci=0;ci<nCh&&q+8<=bEnd;++ci) parseKinSkelBones(p,bEnd,q,depth+1,out);
+        off=bEnd;
+    }
+}
+static int classifyKinMode(const std::string& af,const std::string& mk,int& gIdx){
+    std::string la=lowStr(af), lk=lowStr(mk);
+    if(la.find("lvl-throttle")!=std::string::npos||lk.find("throttle")!=std::string::npos) return 6;
+    if(la.find("lvl-dynamic")!=std::string::npos) return 7;
+    if(la.find("lvl-loco-auto-brake")!=std::string::npos||lk.find("indep")!=std::string::npos) return 9;
+    if(la.find("lvl-auto-brake")!=std::string::npos) return 8;
+    if(la.find("lvl-rev")!=std::string::npos) return 10;
+    if(la.find("lvl-horn")!=std::string::npos) return 11;
+    if(la.find("wind_")!=std::string::npos||la.find("fan")!=std::string::npos) return 12;
+    if(la.find("sway")!=std::string::npos) return 13;
+    if(la.find("jarum")!=std::string::npos||la.find("needle")!=std::string::npos){
+        if(lk.find("speed")!=std::string::npos||lk.find("kmh")!=std::string::npos||la.find("putih2")!=std::string::npos) return 1;
+        if(lk.find("mr")!=std::string::npos) return 2;
+        if(lk.find("bc")!=std::string::npos) return 4;
+        if(lk.find("eq")!=std::string::npos) return 5;
+        if(lk.find("tp")!=std::string::npos||lk.find("bp")!=std::string::npos) return 3;
+        int m=(la.find("merah")!=std::string::npos)?((gIdx%2==0)?4:5):((gIdx%2==0)?2:3); gIdx++; return m;
+    }
+    return 0;
+}
+static int loadKinFile(const std::string& path,const std::string& mk,int& gIdx){
+    std::vector<uint8_t> b;
+    if(!readAllBytes(path,b)||b.size()<20||std::memcmp(b.data(),"JIRF",4)||std::memcmp(b.data()+8,"ANIM",4)) return -1;
+    KinAnim ka; ka.mode=classifyKinMode(baseName(path),mk,gIdx);
+    std::vector<std::vector<KinKey>> frames;
+    for(size_t pos=12;pos+8<=b.size();){
+        const uint8_t* tg=b.data()+pos; uint32_t sz=rdU32(b.data()+pos+4);
+        if((uint64_t)pos+8ULL+sz>b.size()) break;
+        const uint8_t* pay=b.data()+pos+8; pos+=8+sz;
+        if(!std::memcmp(tg,"INFO",4)&&sz>=16){
+            uint32_t nl=rdU32(pay+4); size_t adv=((size_t)nl+3u)&~3u;
+            if(8+adv+8<=sz) ka.fps=std::max(1,(int)rdU32(pay+8+adv+4));
+        } else if(!std::memcmp(tg,"SKEL",4)&&sz>=12){
+            size_t off=4; parseKinSkelBones(pay,sz,off,0,ka.bones);
+            for(int bi=0;bi<(int)ka.bones.size();++bi) ka.boneMap[ka.bones[bi]]=bi;
+        } else if(!std::memcmp(tg,"FRAM",4)&&sz>=8&&!ka.bones.empty()){
+            size_t nb=ka.bones.size(); if(8+nb*28>sz) continue;
+            std::vector<KinKey> fk(nb);
+            for(size_t bi=0;bi<nb;++bi){
+                const uint8_t* kp=pay+8+bi*28; float fv[7]; bool ok=true;
+                for(int k=0;k<7;++k){fv[k]=rdF32(kp+k*4); if(!std::isfinite(fv[k])) ok=false;}
+                if(ok) fk[bi]={fv[0],fv[1],fv[2],fv[3],fv[4],fv[5],fv[6]};
+            }
+            frames.push_back(std::move(fk));
+        }
+    }
+    if(frames.empty()||ka.bones.empty()) return -1;
+    ka.numFrames=(int)frames.size(); size_t nb=ka.bones.size(); ka.keys.resize(ka.numFrames*nb);
+    for(int fi=0;fi<ka.numFrames;++fi) for(size_t bi=0;bi<nb;++bi) ka.keys[fi*nb+bi]=frames[fi][bi];
+    ka.invBind.resize(nb);
+    for(size_t bi=0;bi<nb;++bi){ const KinKey& k0=ka.keys[bi]; ka.invBind[bi]=m4InvRigid(tzQToMat(k0.qx,k0.qy,k0.qz,k0.qw,k0.tx,k0.ty,k0.tz)); }
+    g_cur.kins.push_back(std::move(ka)); return (int)g_cur.kins.size()-1;
+}
+static Mat4 evalKinDelta(const KinAnim& ka,int bi,float nt){
+    if(ka.numFrames<=1||bi<0||bi>=(int)ka.bones.size()) return m4Id();
+    nt=std::clamp(nt,0.0f,1.0f); float ff=nt*(ka.numFrames-1);
+    int f0=std::clamp((int)ff,0,ka.numFrames-1), f1=std::min(f0+1,ka.numFrames-1); float t=ff-f0;
+    size_t nb=ka.bones.size(); const KinKey& a=ka.keys[f0*nb+bi]; KinKey b=ka.keys[f1*nb+bi];
+    if(a.qx*b.qx+a.qy*b.qy+a.qz*b.qz+a.qw*b.qw<0){b.qx=-b.qx;b.qy=-b.qy;b.qz=-b.qz;b.qw=-b.qw;}
+    return m4Mul(tzQToMat(a.qx+(b.qx-a.qx)*t,a.qy+(b.qy-a.qy)*t,a.qz+(b.qz-a.qz)*t,a.qw+(b.qw-a.qw)*t,
+                          a.tx+(b.tx-a.tx)*t,a.ty+(b.ty-a.ty)*t,a.tz+(b.tz-a.tz)*t), ka.invBind[bi]);
+}
+static float kinNormT(int m){
+    switch(m){
+        case 1: return std::clamp(std::fabs(g_sim.speedMps)*3.6f/120.0f,0.0f,1.0f);
+        case 2: return std::clamp(g_sim.mrPsi/150.0f,0.0f,1.0f);
+        case 3: return std::clamp(g_sim.tpPsi/120.0f,0.0f,1.0f);
+        case 4: return std::clamp(g_sim.bcPsi/100.0f,0.0f,1.0f);
+        case 5: return std::clamp(g_sim.eqPsi/120.0f,0.0f,1.0f);
+        case 6: return std::clamp(g_sim.thr/8.0f,0.0f,1.0f);
+        case 7: return std::clamp(g_sim.dyn/8.0f,0.0f,1.0f);
+        case 8: return std::clamp(g_sim.trn/4.0f,0.0f,1.0f);
+        case 9: return std::clamp(g_sim.ind/100.0f,0.0f,1.0f);
+        case 10: return std::clamp(g_sim.rev/2.0f,0.0f,1.0f);
+        case 11: return g_sim.hornOn?1.0f:0.0f;
+        case 12: return std::fmod(g_sim.simTime*(0.45f+0.14f*g_sim.thr),1.0f);
+        case 13: { float sp=std::clamp(std::fabs(g_sim.speedMps)/10.0f,0.0f,1.0f); return sp>0.02f?0.5f+0.45f*std::sin(g_sim.simTime*3.4f)*sp:0.0f; }
+        default: return 0.0f;
+    }
+}
 void loadImFile(const std::string& path,
     const std::unordered_map<std::string, std::string>& byB, const std::unordered_map<std::string, std::string>& byR,
     std::unordered_map<std::string, TexInfo>& texCache, const Mat4& worldTz, bool isBogey,
     std::unordered_map<std::string, AttPt>* attOut, std::unordered_map<std::string, AttPt>* attGlob,
-    bool skipTinyFlat, float animDist = 0.0f, float wheelDir = 1.0f) {
+    bool skipTinyFlat, float animDist = 0.0f, float wheelDir = 1.0f, int kinIdx = -1) {
     std::vector<uint8_t> b;
     if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) {
         tzFileLog("IM SKIP (bukan JIRF/IDXM valid): %s", baseName(path).c_str());
@@ -380,7 +516,7 @@ void loadImFile(const std::string& path,
         uint64_t vO = 40ULL + (((uint64_t)bL + 3ULL) & ~3ULL);
         uint64_t iO = vO + (uint64_t)nV * 20ULL;
         uint64_t vnO = iO + (uint64_t)nI * 2ULL + (uint64_t)nF * 12ULL;
-        if (gv != 201 || pr != 4 || nB != 0 || !nV || nV > 65535 || nI < 3 || nI > 600000 || bL > 512 || vnO + (uint64_t)nV * 12ULL > (uint64_t)gSz) {
+        if (gv != 201 || pr != 4 || nB > 1 || !nV || nV > 65535 || nI < 3 || nI > 600000 || bL > 512 || vnO + (uint64_t)nV * 12ULL > (uint64_t)gSz) {
             skipGeom++;
             if (skipGeom <= 3) tzFileLog("GEOM skip %s gv=%u pr=%u nB=%u nV=%u nI=%u", baseName(path).c_str(), gv, pr, nB, nV, nI);
             continue;
@@ -414,12 +550,16 @@ void loadImFile(const std::string& path,
             while (!boneName.empty() && boneName.back() == '\0') boneName.pop_back();
             boneName = lowStr(boneName);
         }
-        Mat4 partTz = worldTz;
-        if (!boneName.empty()) {
-            auto ib = boneMap.find(boneName);
-            if (ib != boneMap.end()) partTz = m4Mul(worldTz, ib->second);
-        }
+        Mat4 localBoneTz = m4Id();
+        if (!boneName.empty()) { auto ib = boneMap.find(boneName); if (ib != boneMap.end()) localBoneTz = ib->second; }
+        Mat4 partTz = m4Mul(worldTz, localBoneTz);
         MeshPart pt; pt.indexCount = (GLsizei)useI; pt.opacity = opacity; pt.glXf = tzToGl(partTz);
+        pt.worldTz = worldTz; pt.localBoneTz = localBoneTz; pt.boneName = boneName;
+        if (kinIdx >= 0 && kinIdx < (int)g_cur.kins.size()) {
+            const KinAnim& ka = g_cur.kins[kinIdx]; pt.kinIdx = kinIdx;
+            if (!boneName.empty()) { auto ikb = ka.boneMap.find(boneName); if (ikb != ka.boneMap.end()) pt.kinBone = ikb->second; }
+            if (pt.kinBone < 0 && !ka.bones.empty()) pt.kinBone = (int)ka.bones.size() - 1;
+        }
         if (isBogey && !boneName.empty() &&
             (boneName.find("roda") != std::string::npos || boneName.find("wheel") != std::string::npos || boneName.find("axle") != std::string::npos)) {
             pt.isWheel = true;
@@ -459,7 +599,7 @@ void loadImFile(const std::string& path,
     g_cur.tris += fileTris;
     TZLOG("IM loaded %s tris=%d bones=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, (int)boneMap.size(), minZ, maxZ);
 }
-struct CfgMesh { std::string key, mesh, meshAsset, att, attParent; bool autoCreate = false; float pos[3]={0,0,0}, ori[3]={0,0,0}; };
+struct CfgMesh { std::string key,mesh,meshAsset,att,attParent,anim; bool autoCreate=false; float pos[3]={0,0,0},ori[3]={0,0,0}; std::vector<CfgCorona> coronas; };;
 struct CfgBog { int slot = 0; bool rev = false; std::string kuid; };
 static std::string stripTzLineComment(const std::string& in) {
     bool inQ = false;
@@ -493,75 +633,74 @@ void parseConfigMeta(const std::string& path, TrainzModInfo& m) {
         if (oe) depth++;
     }
 }
-void parseConfigFull(const std::string& path, std::vector<CfgMesh>& meshes, std::vector<CfgBog>& bogeys) {
-    auto parseVec3 = [](const std::string& raw, float out[3]) {
-        const char* q = raw.c_str();
-        for (int i=0;i<3 && *q;++i) {
-            while (*q==' '||*q=='\t'||*q==',') q++;
-            char* end=nullptr; float val=std::strtof(q,&end); if (end==q) break;
-            if (std::isfinite(val)) out[i]=val;
-            q=end;
+void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::vector<CfgBog>& bogeys,std::vector<CfgSmoke>& smokes){
+    auto pv=[](const std::string& raw,float* out,int maxN)->int{
+        const char* q=raw.c_str(); int n=0;
+        for(int i=0;i<maxN&&*q;++i){ while(*q==' '||*q=='\t'||*q==',') q++; char* e=nullptr; float v=std::strtof(q,&e); if(e==q) break; if(std::isfinite(v)) out[i]=v; q=e; n++; }
+        return n;
+    };
+    std::ifstream f(path); if(!f) return; std::string line,sec,prev;
+    int depth=0,sDep=-1,eDep=-1,fxDep=-1,fxItem=-1; CfgMesh cm; CfgBog cb; CfgCorona cor; CfgSmoke sm; bool first=true;
+    auto isSm=[](const std::string& t){ return t.size()>=6&&t.rfind("smoke",0)==0&&t[5]>='0'&&t[5]<='9'; };
+    auto kv=[&](const std::string& k,const std::string& v){
+        if(sec=="mesh-table"&&depth==eDep+1){
+            if(k=="mesh") cm.mesh=v; else if(k=="mesh-asset") cm.meshAsset=normKuid(v);
+            else if(k=="att") cm.att=lowStr(v); else if(k=="att-parent") cm.attParent=lowStr(v);
+            else if(k=="anim") cm.anim=v; else if(k=="position") pv(v,cm.pos,3); else if(k=="orientation") pv(v,cm.ori,3);
+            else if(k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true");
+        } else if(sec=="mesh-table"&&fxItem>=0&&depth==fxItem+1){
+            if(k=="kind") cor.kind=lowStr(v); else if(k=="att") cor.att=lowStr(v);
+            else if(k=="texture-kuid") cor.texKuid=normKuid(v);
+            else if(k=="object-size"){ float z=cor.size; if(pv(v,&z,1)==1) cor.size=std::clamp(z,0.03f,2.0f); }
+            else if(k=="directional") cor.directional=(v!="0"&&lowStr(v)!="false");
+        } else if(sec=="bogeys"&&depth==eDep+1){
+            if(k=="bogey") cb.kuid=normKuid(v); else if(k=="reversed") cb.rev=(v=="1");
+        } else if(sec=="smoke"&&depth==sDep+1){
+            if(k=="attachment") sm.att=lowStr(v);
+            else if(k=="rate"){ float x=0; if(pv(v,&x,1)==1) sm.rate=std::clamp(x,0.0f,60.0f); }
+            else if(k=="velocity"){ float x=0; if(pv(v,&x,1)==1) sm.velocity=std::clamp(x,0.2f,15.0f); }
+            else if(k=="minsize"){ float x=0; if(pv(v,&x,1)==1) sm.minSize=std::clamp(x,0.05f,3.0f); }
+            else if(k=="maxsize"){ float x=0; if(pv(v,&x,1)==1) sm.maxSize=std::clamp(x,0.1f,6.0f); }
+            else if(k=="lifetime"){ float x=0; if(pv(v,&x,1)==1) sm.life=std::clamp(x,0.2f,8.0f); }
+            else if(k=="texture"||k=="texture-kuid") sm.texStr=(v.find('<')!=std::string::npos)?normKuid(v):v;
         }
     };
-    std::ifstream f(path); if (!f) return; std::string line, sec, prev; int depth=0, sDep=-1, eDep=-1;
-    CfgMesh cm; CfgBog cb; bool first = true;
-    auto onOpen = [&](const std::string& tokRaw) {
-        std::string tok = lowStr(unquote(trimStr(tokRaw)));
-        if (depth==0 && (tok=="mesh-table" || tok=="bogeys")) { sec = tok; sDep = depth; }
-        else if (!sec.empty() && depth==sDep+1) {
-            eDep = depth; cm = CfgMesh{}; cm.key = tok; cb = CfgBog{};
-            if (sec=="bogeys") cb.slot = std::atoi(tok.c_str());
-        }
+    auto op=[&](const std::string& raw){
+        std::string t=lowStr(unquote(trimStr(raw)));
+        if(depth==0&&(t=="mesh-table"||t=="bogeys")){sec=t;sDep=depth;}
+        else if(depth==0&&isSm(t)){sec="smoke";sDep=depth;sm=CfgSmoke{};}
+        else if(sec=="mesh-table"&&depth==sDep+1){eDep=depth;fxDep=-1;fxItem=-1;cm=CfgMesh{};cm.key=t;}
+        else if(sec=="mesh-table"&&eDep>=0&&depth==eDep+1&&t=="effects"){fxDep=depth;}
+        else if(sec=="mesh-table"&&fxDep>=0&&depth==fxDep+1){fxItem=depth;cor=CfgCorona{};}
+        else if(sec=="bogeys"&&depth==sDep+1){eDep=depth;cb=CfgBog{};cb.slot=std::atoi(t.c_str());}
         depth++;
     };
-    auto onClose = [&]() {
-        depth = std::max(0, depth-1);
-        if (!sec.empty() && depth==eDep) {
-            if (sec=="mesh-table" && !cm.mesh.empty()) meshes.push_back(cm);
-            else if (sec=="bogeys" && !cb.kuid.empty()) bogeys.push_back(cb);
-            eDep = -1;
-        } else if (!sec.empty() && depth==sDep) { sec.clear(); sDep = -1; }
+    auto cl=[&](){
+        depth=std::max(0,depth-1);
+        if(sec=="mesh-table"&&depth==fxItem){if(cor.kind=="corona"&&!cor.att.empty()) cm.coronas.push_back(cor); fxItem=-1;}
+        else if(sec=="mesh-table"&&depth==fxDep){fxDep=-1;}
+        else if(!sec.empty()&&depth==eDep){if(sec=="mesh-table"&&!cm.mesh.empty()) meshes.push_back(cm); else if(sec=="bogeys"&&!cb.kuid.empty()) bogeys.push_back(cb); eDep=-1;}
+        else if(!sec.empty()&&depth==sDep){if(sec=="smoke") smokes.push_back(sm); sec.clear(); sDep=-1;}
     };
-    while (std::getline(f, line)) {
-        if (first && line.size()>=3 && (unsigned char)line[0]==0xEF && (unsigned char)line[1]==0xBB && (unsigned char)line[2]==0xBF) line.erase(0,3);
-        first = false; if (!line.empty() && line.back()=='\r') line.pop_back();
-        line = trimStr(stripTzLineComment(line));
-        if (line.empty() || line[0]=='#' || line[0]==';') continue;
-        if (line.find('{') != std::string::npos && line.find('}') != std::string::npos) {
-            size_t lb = line.find('{'), rb = line.rfind('}');
-            if (rb > lb) {
-                std::string hd = trimStr(line.substr(0, lb));
-                std::string mid = trimStr(line.substr(lb + 1, rb - lb - 1));
-                onOpen(hd.empty() ? prev : hd);
-                if (!mid.empty()) {
-                    size_t sp = 0; while (sp < mid.size() && (unsigned char)mid[sp] > ' ') sp++;
-                    std::string k = lowStr(unquote(mid.substr(0, sp))), v = sp < mid.size() ? unquote(mid.substr(sp)) : "";
-                    if (sec=="mesh-table" && depth==eDep+1) {
-                        if (k=="mesh") cm.mesh=v; else if (k=="mesh-asset") cm.meshAsset=normKuid(v);
-                        else if (k=="att") cm.att=lowStr(v); else if (k=="att-parent") cm.attParent=lowStr(v);
-                        else if (k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true");
-                    } else if (sec=="bogeys" && depth==eDep+1) {
-                        if (k=="bogey") cb.kuid=normKuid(v); else if (k=="reversed") cb.rev=(v=="1");
-                    }
-                }
-                onClose(); continue;
+    while(std::getline(f,line)){
+        if(first&&line.size()>=3&&(unsigned char)line[0]==0xEF&&(unsigned char)line[1]==0xBB&&(unsigned char)line[2]==0xBF) line.erase(0,3);
+        first=false; if(!line.empty()&&line.back()=='\r') line.pop_back();
+        line=trimStr(stripTzLineComment(line)); if(line.empty()||line[0]=='#'||line[0]==';') continue;
+        if(line.find('{')!=std::string::npos&&line.find('}')!=std::string::npos){
+            size_t lb=line.find('{'), rb=line.rfind('}');
+            if(rb>lb){
+                std::string hd=trimStr(line.substr(0,lb)), mid=trimStr(line.substr(lb+1,rb-lb-1));
+                op(hd.empty()?prev:hd);
+                if(!mid.empty()){ size_t sp=0; while(sp<mid.size()&&(unsigned char)mid[sp]>' ') sp++; kv(lowStr(unquote(mid.substr(0,sp))), sp<mid.size()?unquote(mid.substr(sp)):""); }
+                cl(); continue;
             }
         }
-        if (line=="{") { onOpen(prev); prev.clear(); continue; }
-        if (line=="}") { onClose(); continue; }
-        if (line.back()=='{') { onOpen(line.substr(0, line.size()-1)); prev.clear(); continue; }
-        size_t sp = 0; while (sp < line.size() && (unsigned char)line[sp] > ' ') sp++;
-        std::string k = lowStr(unquote(line.substr(0, sp))), v = sp < line.size() ? unquote(line.substr(sp)) : "";
-        if (v.empty()) { prev = k; continue; }
-        prev.clear();
-        if (sec=="mesh-table" && depth==eDep+1) {
-            if (k=="mesh") cm.mesh=v; else if (k=="mesh-asset") cm.meshAsset=normKuid(v);
-            else if (k=="att") cm.att=lowStr(v); else if (k=="att-parent") cm.attParent=lowStr(v);
-            else if (k=="position") parseVec3(v, cm.pos); else if (k=="orientation") parseVec3(v, cm.ori);
-            else if (k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true");
-        } else if (sec=="bogeys" && depth==eDep+1) {
-            if (k=="bogey") cb.kuid=normKuid(v); else if (k=="reversed") cb.rev=(v=="1");
-        }
+        if(line=="{"){op(prev);prev.clear();continue;}
+        if(line=="}"){cl();continue;}
+        if(line.back()=='{'){op(line.substr(0,line.size()-1));prev.clear();continue;}
+        size_t sp=0; while(sp<line.size()&&(unsigned char)line[sp]>' ') sp++;
+        std::string k=lowStr(unquote(line.substr(0,sp))), v=sp<line.size()?unquote(line.substr(sp)):"";
+        if(v.empty()){prev=k;continue;} prev.clear(); kv(k,v);
     }
 }
 void parseInteriorCams(const std::string& cfgPath, std::vector<CabCam>& outCams, int& outDef) {
@@ -617,20 +756,14 @@ GLuint compileSh(GLenum type, const char* src) {
     return s;
 }
 void ensureShader() {
-    if (g_tzProg) return;
-    static const char* vs = R"(#version 300 es
+    if (!g_tzProg) {
+        static const char* vs = R"(#version 300 es
 precision highp float;
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec3 aNorm;
-layout(location=2) in vec2 aUv;
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUv;
 uniform mat4 uVP, uModel, uLightSpace;
 out vec3 vWP, vWN; out vec2 vUv; out vec4 vLP;
-void main() {
-    vec4 wp = uModel * vec4(aPos, 1.0);
-    vWP = wp.xyz; vWN = mat3(uModel) * aNorm; vUv = aUv; vLP = uLightSpace * wp;
-    gl_Position = uVP * wp;
-})";
-    static const char* fs = R"(#version 300 es
+void main(){ vec4 wp=uModel*vec4(aPos,1.0); vWP=wp.xyz; vWN=mat3(uModel)*aNorm; vUv=aUv; vLP=uLightSpace*wp; gl_Position=uVP*wp; })";
+        static const char* fs = R"(#version 300 es
 precision highp float;
 in vec3 vWP, vWN; in vec2 vUv; in vec4 vLP;
 uniform sampler2D uTex, uShadowMap;
@@ -638,53 +771,83 @@ uniform int uHasTex, uAlphaMode, uStudioMode, uShadowMode;
 uniform float uOpacity, uFogD;
 uniform vec3 uBaseCol, uSunDir, uSunCol, uFogCol, uCamPos;
 out vec4 fragColor;
-vec3 toLin(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
-float calcSh(vec4 lp, vec3 n, vec3 l) {
-    if (uShadowMode == 0) return 0.0;
-    vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
-    if (p.z > 1.0 || p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 0.0;
-    float bias = max(0.0025 * (1.0 - dot(n, l)), 0.0008);
-    if (uShadowMode == 1) return (p.z - bias > texture(uShadowMap, p.xy).r) ? 0.55 : 0.0;
-    vec2 ts = 1.0 / vec2(textureSize(uShadowMap, 0)); float s = 0.0;
-    for (int x=-1; x<=1; ++x) for (int y=-1; y<=1; ++y)
-        s += (p.z - bias > texture(uShadowMap, p.xy + vec2(x,y)*ts).r) ? 1.0 : 0.0;
-    return (s / 9.0) * 0.55;
+vec3 toLin(vec3 c){ return pow(max(c,vec3(0.0)),vec3(2.2)); }
+float calcSh(vec4 lp,vec3 n,vec3 l){
+    if(uShadowMode==0) return 0.0;
+    vec3 p=lp.xyz/lp.w*0.5+0.5;
+    if(p.z>1.0||p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0) return 0.0;
+    float bias=max(0.0025*(1.0-dot(n,l)),0.0008);
+    if(uShadowMode==1) return (p.z-bias>texture(uShadowMap,p.xy).r)?0.55:0.0;
+    vec2 ts=1.0/vec2(textureSize(uShadowMap,0)); float s=0.0;
+    for(int x=-1;x<=1;++x) for(int y=-1;y<=1;++y) s+=(p.z-bias>texture(uShadowMap,p.xy+vec2(x,y)*ts).r)?1.0:0.0;
+    return (s/9.0)*0.55;
 }
-void main() {
-    vec4 tc = (uHasTex == 1) ? texture(uTex, vUv) : vec4(uBaseCol, 1.0);
-    if (uAlphaMode == 1 && tc.a < 0.45) discard;
-    float a = (uAlphaMode == 2) ? (tc.a * uOpacity) : 1.0;
-    if (uAlphaMode == 2 && a < 0.02) discard;
-    vec3 alb = toLin(tc.rgb), n = normalize(vWN);
-    if (!gl_FrontFacing) n = -n;
-    vec3 l = normalize(uSunDir), v = normalize(uCamPos - vWP), h = normalize(l + v);
-    float nd = max(dot(n, l), 0.0), sh = calcSh(vLP, n, l);
-    vec3 amb = (uStudioMode == 1)
-        ? alb * mix(vec3(0.46,0.48,0.52), vec3(0.70,0.72,0.76), n.y*0.5+0.5)
-        : alb * mix(vec3(0.32,0.34,0.38), vec3(0.50,0.56,0.68), n.y*0.5+0.5);
-    vec3 sc = (uStudioMode == 1) ? vec3(1.25,1.24,1.22) : uSunCol;
-    vec3 col = amb + alb * sc * nd * (1.0 - sh * (uStudioMode == 1 ? 0.55 : 1.0));
-    col += sc * (pow(max(dot(n, h), 0.0), 28.0) * 0.16 * (1.0 - sh));
-    if (uStudioMode == 0) {
-        float d = length(uCamPos - vWP);
-        col = mix(col, toLin(uFogCol), clamp(1.0 - exp(-uFogD*uFogD*d*d), 0.0, 1.0));
+void main(){
+    vec4 tc=(uHasTex==1)?texture(uTex,vUv):vec4(uBaseCol,1.0);
+    if(uAlphaMode==1&&tc.a<0.45) discard;
+    float a=(uAlphaMode==2)?(tc.a*uOpacity):1.0;
+    if(uAlphaMode==2&&a<0.02) discard;
+    vec3 alb=toLin(tc.rgb), n=normalize(vWN); if(!gl_FrontFacing) n=-n;
+    vec3 l=normalize(uSunDir), v=normalize(uCamPos-vWP), h=normalize(l+v);
+    float nd=max(dot(n,l),0.0), sh=calcSh(vLP,n,l); if(uAlphaMode==2) sh*=0.15;
+    vec3 amb=(uStudioMode==1)?alb*mix(vec3(0.46,0.48,0.52),vec3(0.70,0.72,0.76),n.y*0.5+0.5):alb*mix(vec3(0.32,0.34,0.38),vec3(0.50,0.56,0.68),n.y*0.5+0.5);
+    vec3 sc=(uStudioMode==1)?vec3(1.25,1.24,1.22):uSunCol;
+    vec3 col=amb+alb*sc*nd*(1.0-sh*(uStudioMode==1?0.55:1.0));
+    col+=sc*(pow(max(dot(n,h),0.0),uAlphaMode==2?96.0:28.0)*(uAlphaMode==2?0.48:0.16)*(1.0-sh));
+    if(uAlphaMode==2){
+        float fres=pow(1.0-max(dot(n,v),0.0),4.0);
+        col=mix(col,mix(vec3(0.50,0.60,0.72),vec3(0.84,0.92,1.0),n.y*0.5+0.5)*0.80,fres*0.42);
+        a=clamp(a*0.82+fres*0.18,0.0,0.90);
     }
-    col = pow(clamp(col, vec3(0.0001), vec3(1.0)), vec3(1.0/2.2));
-    fragColor = vec4(col, a);
+    if(uStudioMode==0){ float d=length(uCamPos-vWP); col=mix(col,toLin(uFogCol),clamp(1.0-exp(-uFogD*uFogD*d*d),0.0,1.0)); }
+    fragColor=vec4(pow(clamp(col,vec3(0.0001),vec3(1.0)),vec3(1.0/2.2)),a);
 })";
-    GLuint v = compileSh(GL_VERTEX_SHADER, vs), f = compileSh(GL_FRAGMENT_SHADER, fs);
-    g_tzProg = glCreateProgram(); glAttachShader(g_tzProg, v); glAttachShader(g_tzProg, f); glLinkProgram(g_tzProg);
-    GLint ok = 0; glGetProgramiv(g_tzProg, GL_LINK_STATUS, &ok);
-    if (!ok) { char lg[512]; glGetProgramInfoLog(g_tzProg, 512, nullptr, lg); TZERR("tzLk: %s", lg); }
-    glDeleteShader(v); glDeleteShader(f);
-    uTzVP=glGetUniformLocation(g_tzProg,"uVP"); uTzMod=glGetUniformLocation(g_tzProg,"uModel");
-    uTzLS=glGetUniformLocation(g_tzProg,"uLightSpace"); uTzTex=glGetUniformLocation(g_tzProg,"uTex");
-    uTzShMap=glGetUniformLocation(g_tzProg,"uShadowMap"); uTzHasTex=glGetUniformLocation(g_tzProg,"uHasTex");
-    uTzAlphaMode=glGetUniformLocation(g_tzProg,"uAlphaMode"); uTzStudio=glGetUniformLocation(g_tzProg,"uStudioMode");
-    uTzShMode=glGetUniformLocation(g_tzProg,"uShadowMode"); uTzOpacity=glGetUniformLocation(g_tzProg,"uOpacity");
-    uTzBaseCol=glGetUniformLocation(g_tzProg,"uBaseCol"); uTzSunDir=glGetUniformLocation(g_tzProg,"uSunDir");
-    uTzSunCol=glGetUniformLocation(g_tzProg,"uSunCol"); uTzFogCol=glGetUniformLocation(g_tzProg,"uFogCol");
-    uTzFogD=glGetUniformLocation(g_tzProg,"uFogD"); uTzCamPos=glGetUniformLocation(g_tzProg,"uCamPos");
+        GLuint v=compileSh(GL_VERTEX_SHADER,vs), f=compileSh(GL_FRAGMENT_SHADER,fs);
+        g_tzProg=glCreateProgram(); glAttachShader(g_tzProg,v); glAttachShader(g_tzProg,f); glLinkProgram(g_tzProg);
+        glDeleteShader(v); glDeleteShader(f);
+        uTzVP=glGetUniformLocation(g_tzProg,"uVP"); uTzMod=glGetUniformLocation(g_tzProg,"uModel");
+        uTzLS=glGetUniformLocation(g_tzProg,"uLightSpace"); uTzTex=glGetUniformLocation(g_tzProg,"uTex");
+        uTzShMap=glGetUniformLocation(g_tzProg,"uShadowMap"); uTzHasTex=glGetUniformLocation(g_tzProg,"uHasTex");
+        uTzAlphaMode=glGetUniformLocation(g_tzProg,"uAlphaMode"); uTzStudio=glGetUniformLocation(g_tzProg,"uStudioMode");
+        uTzShMode=glGetUniformLocation(g_tzProg,"uShadowMode"); uTzOpacity=glGetUniformLocation(g_tzProg,"uOpacity");
+        uTzBaseCol=glGetUniformLocation(g_tzProg,"uBaseCol"); uTzSunDir=glGetUniformLocation(g_tzProg,"uSunDir");
+        uTzSunCol=glGetUniformLocation(g_tzProg,"uSunCol"); uTzFogCol=glGetUniformLocation(g_tzProg,"uFogCol");
+        uTzFogD=glGetUniformLocation(g_tzProg,"uFogD"); uTzCamPos=glGetUniformLocation(g_tzProg,"uCamPos");
+    }
+    if (!g_fxProg) {
+        static const char* fvs = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec2 aCorner;
+uniform mat4 uVP; uniform vec3 uPos, uCamR, uCamU; uniform float uSize;
+out vec2 vUv;
+void main(){ vUv=aCorner+vec2(0.5); gl_Position=uVP*vec4(uPos+(uCamR*aCorner.x+uCamU*aCorner.y)*uSize,1.0); })";
+        static const char* ffs = R"(#version 300 es
+precision highp float;
+in vec2 vUv; uniform sampler2D uTex; uniform vec4 uColor; uniform int uHasTex, uAdditive;
+out vec4 fragColor;
+void main(){
+    float r=clamp(1.0-length(vUv-vec2(0.5))*2.0,0.0,1.0);
+    if(uHasTex==1){ vec4 t=texture(uTex,vUv);
+        if(uAdditive==1){ float m=smoothstep(0.0,0.65,r)*((t.a>0.98)?max(t.r,max(t.g,t.b)):t.a); fragColor=vec4(t.rgb*uColor.rgb*1.35,m*uColor.a); }
+        else fragColor=vec4(t.rgb*uColor.rgb,t.a*uColor.a*smoothstep(0.0,0.25,r));
+    } else fragColor=vec4(uColor.rgb*(uAdditive==1?1.35:1.0),(uAdditive==1?pow(r,2.3):smoothstep(0.0,0.85,r))*uColor.a);
+    if(fragColor.a<0.01) discard;
+})";
+        GLuint v=compileSh(GL_VERTEX_SHADER,fvs), f=compileSh(GL_FRAGMENT_SHADER,ffs);
+        g_fxProg=glCreateProgram(); glAttachShader(g_fxProg,v); glAttachShader(g_fxProg,f); glLinkProgram(g_fxProg);
+        glDeleteShader(v); glDeleteShader(f);
+        uFxVP=glGetUniformLocation(g_fxProg,"uVP"); uFxPos=glGetUniformLocation(g_fxProg,"uPos");
+        uFxR=glGetUniformLocation(g_fxProg,"uCamR"); uFxU=glGetUniformLocation(g_fxProg,"uCamU");
+        uFxSz=glGetUniformLocation(g_fxProg,"uSize"); uFxCol=glGetUniformLocation(g_fxProg,"uColor");
+        uFxTex=glGetUniformLocation(g_fxProg,"uTex"); uFxHasTex=glGetUniformLocation(g_fxProg,"uHasTex");
+        uFxAdd=glGetUniformLocation(g_fxProg,"uAdditive");
+        static const float q[12]={-0.5f,-0.5f,0.5f,-0.5f,0.5f,0.5f,-0.5f,-0.5f,0.5f,0.5f,-0.5f,0.5f};
+        glGenVertexArrays(1,&g_fxVao); glGenBuffers(1,&g_fxVbo);
+        glBindVertexArray(g_fxVao); glBindBuffer(GL_ARRAY_BUFFER,g_fxVbo);
+        glBufferData(GL_ARRAY_BUFFER,sizeof(q),q,GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,8,(void*)0);
+        glBindVertexArray(0);
+    }
 }
 void ensureLoaded() {
     if (g_wantIdx < 0 || g_wantIdx >= (int)g_traincars.size()) return;
@@ -707,7 +870,7 @@ void ensureLoaded() {
     std::unordered_map<std::string, std::unordered_map<std::string, AttPt>> attsByKey;
     std::vector<CfgMesh> meshes; std::vector<CfgBog> bogeys;
     std::string cfg = findFile(m.dir, "config.txt", byB, byR);
-    if (!cfg.empty()) parseConfigFull(cfg, meshes, bogeys);
+    std::vector<CfgSmoke> smokes; if (!cfg.empty()) parseConfigFull(cfg, meshes, bogeys, smokes);
     std::unordered_map<std::string, int> keyIdx;
     for (int i = 0; i < (int)meshes.size(); ++i) if (!meshes[i].key.empty()) keyIdx[meshes[i].key] = i;
     std::vector<uint8_t> done(meshes.size(), 0);
@@ -730,7 +893,7 @@ void ensureLoaded() {
         outB = &byB; outR = &byR;
         return findFile(m.dir, cm.mesh, byB, byR);
     };
-    int meshSkipped = 0; bool strictMode = true;
+    int meshSkipped = 0, gGaugeIdx = 0; bool strictMode = true;
     for (int pass = 0; pass < 16; ++pass) {
         bool any = false;
         for (int i = 0; i < (int)meshes.size(); ++i) {
@@ -774,7 +937,13 @@ void ensureLoaded() {
             const std::unordered_map<std::string,std::string> *useB = &byB, *useR = &byR;
             std::string fp = resolveMeshPath(cm, useB, useR);
             bool isRoot = (cm.attParent.empty() && cm.att.empty()) || lm.find("invis") != std::string::npos;
-            if (!fp.empty()) loadImFile(fp, *useB, *useR, texC, wXf, false, &attsByKey[cm.key], &atts, isRoot);
+            int kIdx=-1;
+            if(!cm.anim.empty()&&endsWithCI(cm.anim,".kin")){
+                std::string kfp=findFile(cm.meshAsset.empty()?m.dir:dirName(fp),cm.anim,*useB,*useR);
+                if(kfp.empty()) kfp=findFile(m.dir,cm.anim,byB,byR);
+                if(!kfp.empty()) kIdx=loadKinFile(kfp,cm.key,gGaugeIdx);
+            }
+            if(!fp.empty()) loadImFile(fp,*useB,*useR,texC,wXf,false,&attsByKey[cm.key],&atts,isRoot,0.0f,1.0f,kIdx);
             else { tzFileLog("MESH FILE MISS key=%s mesh=%s", cm.key.c_str(), cm.mesh.c_str()); meshSkipped++; }
         }
         if (!any) {
@@ -792,7 +961,7 @@ void ensureLoaded() {
         std::unordered_map<std::string, std::string> bb, br; indexDir(ik->second, "", bb, br);
         std::vector<CfgMesh> bm; std::vector<CfgBog> bd;
         std::string bc = findFile(ik->second, "config.txt", bb, br);
-        if (!bc.empty()) parseConfigFull(bc, bm, bd);
+        std::vector<CfgSmoke> bSm; if (!bc.empty()) parseConfigFull(bc, bm, bd, bSm);
         std::string bIm;
         for (const auto& x : bm) if (x.autoCreate && endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
         if (bIm.empty()) for (const auto& x : bm) if (endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
@@ -852,21 +1021,61 @@ void ensureLoaded() {
         g_cur.cabCams.push_back(wc);
     }
     if (defCam >= 0 && defCam < (int)g_cur.cabCams.size()) g_cur.cabCamIdx = defCam;
+    auto loadKuidTex=[&](const std::string& ks,const char* hint,std::unordered_map<std::string,TexInfo>& tc)->TexInfo{
+        TexInfo r; auto ik=g_kuidMap.find(ks); if(ks.empty()||ik==g_kuidMap.end()) return r;
+        std::unordered_map<std::string,std::string> kb,kr; indexDir(ik->second,"",kb,kr);
+        std::string kc=findFile(ik->second,"config.txt",kb,kr), tn;
+        if(!kc.empty()){ std::ifstream kf(kc); std::string kl; while(std::getline(kf,kl)){ kl=trimStr(stripTzLineComment(kl));
+            if(lowStr(kl).rfind("texture",0)==0&&kl.size()>7&&(kl[7]==' '||kl[7]=='\t')){ tn=unquote(trimStr(kl.substr(7))); break; } } }
+        if(!tn.empty()) r=loadTrainzTex(tn,ik->second,kb,kr,tc);
+        if(!r.ok) for(const auto& kv:kb) if(kv.first.find(hint)!=std::string::npos&&(endsWithCI(kv.first,".tga")||endsWithCI(kv.first,".png")))
+            { r=loadTrainzTex(kv.first,ik->second,kb,kr,tc); if(r.ok) break; }
+        return r;
+    };
+    g_cur.coronas.clear(); g_cur.smokeEmitters.clear(); g_cur.smokePuffs.clear();
+    for(int i=0;i<(int)meshes.size();++i){ if(!done[i]) continue; const CfgMesh& cm=meshes[i];
+        for(const auto& cor:cm.coronas){ Mat4 aXf=m4Id(); bool ok=false;
+            auto ik=attsByKey.find(cm.key); if(ik!=attsByKey.end()){ auto ia=ik->second.find(cor.att); if(ia!=ik->second.end()){ aXf=ia->second.xf; ok=true; } }
+            if(!ok){ auto ia=atts.find(cor.att); if(ia!=atts.end()){ aXf=ia->second.xf; ok=true; } }
+            if(!ok) continue;
+            Mat4 gl=tzToGl(m4Mul(wMats[i],aXf)); CoronaInst ci;
+            ci.pos[0]=g_cur.flip180?-gl.m[12]:gl.m[12]; ci.pos[1]=gl.m[13]; ci.pos[2]=g_cur.flip180?-gl.m[14]:gl.m[14];
+            ci.isFront=(ci.pos[2]<0.0f); ci.isSemboyan=(cor.att.find("sb_")!=std::string::npos);
+            ci.size=cor.size*(ci.isSemboyan?1.8f:1.35f); ci.directional=cor.directional;
+            if(!cor.texKuid.empty()){ TexInfo ti=loadKuidTex(cor.texKuid,"corona",texC); if(ti.ok){ci.texId=ti.id;ci.hasTex=true;} ci.col[0]=1.0f;ci.col[1]=0.86f;ci.col[2]=0.45f; }
+            else { ci.col[0]=1.0f;ci.col[1]=0.96f;ci.col[2]=0.84f; }
+            if(ci.isSemboyan){ ci.col[0]=0.25f;ci.col[1]=1.0f;ci.col[2]=0.45f; }
+            g_cur.coronas.push_back(ci);
+        }
+    }
+    if(!smokes.empty()){
+        TexInfo stx=loadKuidTex("<kuid:501228:99912>","smoke",texC);
+        if(!stx.ok) for(const auto& kv:g_kuidMap) if(lowStr(kv.second).find("smoke")!=std::string::npos){ stx=loadKuidTex(kv.first,"smoke",texC); if(stx.ok) break; }
+        bool added=false;
+        for(const auto& sm:smokes){ auto ia=atts.find(sm.att); if(ia==atts.end()) continue;
+            Mat4 gl=tzToGl(ia->second.xf); SmokeEmit em;
+            em.pos[0]=g_cur.flip180?-gl.m[12]:gl.m[12]; em.pos[1]=gl.m[13]; em.pos[2]=g_cur.flip180?-gl.m[14]:gl.m[14];
+            em.rate=std::max(em.rate,sm.rate>0.1f?sm.rate:4.0f); em.velocity=sm.velocity>0.2f?sm.velocity:2.2f;
+            em.minSize=std::max(0.22f,sm.minSize); em.maxSize=std::max(em.minSize+0.8f,sm.maxSize); em.life=std::max(1.0f,sm.life);
+            if(stx.ok){em.texId=stx.id;em.hasTex=true;} g_cur.smokeEmitters.push_back(em); added=true; if(g_cur.smokeEmitters.size()>=2) break;
+        }
+        if(!added){ SmokeEmit em; em.pos[0]=0;em.pos[1]=4.15f;em.pos[2]=-1.8f; if(stx.ok){em.texId=stx.id;em.hasTex=true;} g_cur.smokeEmitters.push_back(em); }
+    }
+    tzFileLog("FX v0.9.0a | kins=%d | coronas=%d | smokeEmit=%d",(int)g_cur.kins.size(),(int)g_cur.coronas.size(),(int)g_cur.smokeEmitters.size());
     tzFileLog("ORIENT flip180=%d | CAMS=%d def=%d | attMiss=%d", g_cur.flip180?1:0, (int)g_cur.cabCams.size(), g_cur.cabCamIdx, meshSkipped);
     tzFileLog("LOAD done: %s", buf);
 }
 void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
     Mat4 gxf = pt.glXf;
-    if (pt.isWheel && pt.wheelRadius > 0.1f && std::fabs(tz) > 0.0001f) {
-        float spinSign = g_cur.flip180 ? -1.0f : 1.0f;
-        gxf = m4Mul(gxf, m4RotX((tz * spinSign) / pt.wheelRadius * pt.wheelDir));
+    if (pt.kinIdx >= 0 && pt.kinIdx < (int)g_cur.kins.size()) {
+        const KinAnim& ka = g_cur.kins[pt.kinIdx];
+        if (ka.mode != 0 && pt.kinBone >= 0)
+            gxf = tzToGl(m4Mul(pt.worldTz, m4Mul(evalKinDelta(ka, pt.kinBone, kinNormT(ka.mode)), pt.localBoneTz)));
     }
-    const float* g = gxf.m;
-    std::memcpy(m, g, 64);
-    if (g_cur.flip180) {
-        m[0] = -g[0]; m[2] = -g[2]; m[4] = -g[4]; m[6] = -g[6];
-        m[8] = -g[8]; m[10] = -g[10]; m[12] = -g[12]; m[14] = -g[14];
-    }
+    if (pt.isWheel && pt.wheelRadius > 0.1f && std::fabs(tz) > 0.0001f)
+        gxf = m4Mul(gxf, m4RotX((tz * (g_cur.flip180 ? -1.0f : 1.0f)) / pt.wheelRadius * pt.wheelDir));
+    const float* g = gxf.m; std::memcpy(m, g, 64);
+    if (g_cur.flip180) { m[0]=-g[0]; m[2]=-g[2]; m[4]=-g[4]; m[6]=-g[6]; m[8]=-g[8]; m[10]=-g[10]; m[12]=-g[12]; m[14]=-g[14]; }
     m[13] += pt.tyExtra + 0.38f + yOff; m[14] += tz;
 }
 void scanRoot(const char* rootDir) {
@@ -978,6 +1187,49 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
         }
         if (pass == 1) { glDepthMask(GL_TRUE); glDisable(GL_BLEND); }
     }
+    // v0.9.0a FX pass
+    float fxDt=std::clamp(g_sim.dt,0.0f,0.05f); g_sim.dt=0.0f;
+    if(!studio&&g_sim.inDrive&&fxDt>0.0f){
+        static uint32_t rng=0x1234567u;
+        auto fr=[&](){ rng=rng*1664525u+1013904223u; return (float)((rng>>8)&0xFFFF)/65535.0f; };
+        float tf=g_sim.thr/8.0f;
+        for(auto& em:g_cur.smokeEmitters){ em.acc+=fxDt*(2.5f+tf*14.0f);
+            while(em.acc>=1.0f&&g_cur.smokePuffs.size()<72){ em.acc-=1.0f; SmokePuff pf;
+                pf.pos[0]=em.pos[0]+(fr()-0.5f)*0.22f; pf.pos[1]=em.pos[1]+0.38f+yOff; pf.pos[2]=em.pos[2]+tz+(fr()-0.5f)*0.22f;
+                pf.vel[0]=(fr()-0.5f)*0.35f; pf.vel[1]=em.velocity*(0.65f+tf*1.15f); pf.vel[2]=(fr()-0.5f)*0.35f;
+                pf.age=0; pf.life=em.life*(0.75f+0.5f*fr()); pf.s0=em.minSize*(0.8f+0.7f*tf); pf.s1=em.maxSize*(0.75f+0.9f*tf);
+                float sh=0.62f-0.36f*tf; pf.col[0]=sh;pf.col[1]=sh;pf.col[2]=sh+0.02f;pf.col[3]=0.22f+0.32f*tf;
+                pf.texId=em.texId; pf.hasTex=em.hasTex; g_cur.smokePuffs.push_back(pf);
+            }
+        }
+        for(size_t i=0;i<g_cur.smokePuffs.size();){ auto& pf=g_cur.smokePuffs[i]; pf.age+=fxDt;
+            if(pf.age>=pf.life){ g_cur.smokePuffs[i]=g_cur.smokePuffs.back(); g_cur.smokePuffs.pop_back(); continue; }
+            pf.pos[0]+=pf.vel[0]*fxDt; pf.pos[1]+=pf.vel[1]*fxDt; pf.pos[2]+=pf.vel[2]*fxDt; pf.vel[1]*=(1.0f-fxDt*0.45f); ++i;
+        }
+    }
+    if(g_fxProg&&((!studio&&!g_cur.smokePuffs.empty())||(g_sim.headlightOn&&!g_cur.coronas.empty()))){
+        auto vl=[](float x,float y,float z){ float l=std::sqrt(x*x+y*y+z*z); return l>1e-5f?l:1.0f; };
+        float rl=vl(vp16[0],vp16[4],vp16[8]), ul=vl(vp16[1],vp16[5],vp16[9]);
+        float cR[3]={vp16[0]/rl,vp16[4]/rl,vp16[8]/rl}, cU[3]={vp16[1]/ul,vp16[5]/ul,vp16[9]/ul};
+        glUseProgram(g_fxProg); glUniformMatrix4fv(uFxVP,1,GL_FALSE,vp16); glUniform3fv(uFxR,1,cR); glUniform3fv(uFxU,1,cU);
+        glUniform1i(uFxTex,0); glActiveTexture(GL_TEXTURE0); glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE); glEnable(GL_BLEND); glBindVertexArray(g_fxVao);
+        if(!studio&&!g_cur.smokePuffs.empty()){ glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA); glUniform1i(uFxAdd,0);
+            for(const auto& pf:g_cur.smokePuffs){ float k=pf.age/pf.life, sz=pf.s0+(pf.s1-pf.s0)*k, a=pf.col[3]*(1.0f-k)*(k<0.15f?k/0.15f:1.0f);
+                glUniform3fv(uFxPos,1,pf.pos); glUniform1f(uFxSz,sz); glUniform4f(uFxCol,pf.col[0],pf.col[1],pf.col[2],a);
+                glUniform1i(uFxHasTex,pf.hasTex?1:0); glBindTexture(GL_TEXTURE_2D,pf.hasTex?pf.texId:0); glDrawArrays(GL_TRIANGLES,0,6);
+            }
+        }
+        if(g_sim.headlightOn&&!g_cur.coronas.empty()){ glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUniform1i(uFxAdd,1);
+            for(const auto& ci:g_cur.coronas){ float wp[3]={ci.pos[0],ci.pos[1]+0.38f+yOff,ci.pos[2]+tz};
+                float dx=cam[0]-wp[0],dy=cam[1]-wp[1],dz=cam[2]-wp[2],d2=dx*dx+dy*dy+dz*dz; if(d2<0.6f) continue;
+                if(ci.directional && dz*(ci.isFront?-1.0f:1.0f)/std::sqrt(d2)<-0.15f) continue;
+                float bo=ci.isSemboyan?0.55f:((ci.isFront&&g_sim.rev>=1)||(!ci.isFront&&g_sim.rev==0)||(studio&&ci.isFront)?1.0f:0.35f);
+                glUniform3fv(uFxPos,1,wp); glUniform1f(uFxSz,ci.size); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo);
+                glUniform1i(uFxHasTex,ci.hasTex?1:0); glBindTexture(GL_TEXTURE_2D,ci.hasTex?ci.texId:0); glDrawArrays(GL_TRIANGLES,0,6);
+            }
+        }
+        glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+    }
     glBindVertexArray(0); glEnable(GL_CULL_FACE);
     if (uShM >= 0) { glActiveTexture(GL_TEXTURE0 + shUnit); glBindTexture(GL_TEXTURE_2D, (GLuint)shTex); }
     glActiveTexture(GL_TEXTURE0); glUseProgram(mainProg);
@@ -996,4 +1248,10 @@ bool trainzGetCabCam(float outPos3[3], float& outYaw, float& outPitch) {
     const CabCam& cc = g_cur.cabCams[idx];
     outPos3[0] = cc.pos[0]; outPos3[1] = cc.pos[1] + 0.38f; outPos3[2] = cc.pos[2];
     outYaw = cc.yaw; outPitch = cc.pitch; return true;
+}
+
+void trainzSetSimState(float dt,bool headlightOn,int rev02,int thr08,int dyn08,int trn04,int ind0100,float speedMps,float mrPsi,float eqPsi,float tpPsi,float bcPsi,bool hornOn,bool inDrive){
+    g_sim.dt+=std::clamp(dt,0.0f,0.05f); g_sim.simTime+=std::clamp(dt,0.0f,0.05f);
+    g_sim.headlightOn=headlightOn; g_sim.rev=rev02; g_sim.thr=thr08; g_sim.dyn=dyn08; g_sim.trn=trn04; g_sim.ind=ind0100;
+    g_sim.speedMps=speedMps; g_sim.mrPsi=mrPsi; g_sim.eqPsi=eqPsi; g_sim.tpPsi=tpPsi; g_sim.bcPsi=bcPsi; g_sim.hornOn=hornOn; g_sim.inDrive=inDrive;
 }
