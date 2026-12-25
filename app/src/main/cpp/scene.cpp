@@ -43,20 +43,63 @@ void main() {
 const char* kSkyFS = R"(#version 300 es
 precision highp float;
 uniform vec3 uSunDir, uCamForward, uCamRight, uCamUp, uSkyHor, uSkyZen;
-uniform float uTanHalfFov, uAspect;
+uniform float uTanHalfFov, uAspect, uTime;
 in vec2 vNdc; out vec4 fragColor;
 vec3 toLin(vec3 c) { return pow(max(c, vec3(0.0001)), vec3(2.2)); }
 vec3 aces(vec3 x) { return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+float h21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = h21(i), b = h21(i + vec2(1.0, 0.0));
+    float c = h21(i + vec2(0.0, 1.0)), d = h21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float cloudFbm(vec2 p) {
+    float v = 0.0, amp = 0.52;
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 4; ++i) {
+        v += amp * vnoise(p);
+        p = rot * p * 2.06 + vec2(1.7, 3.1);
+        amp *= 0.50;
+    }
+    return v;
+}
 void main() {
     vec3 dir = normalize(uCamForward + vNdc.x * uAspect * uTanHalfFov * uCamRight + vNdc.y * uTanHalfFov * uCamUp);
+    vec3 sunD = normalize(uSunDir);
     float h = clamp(dir.y, 0.0, 1.0);
-    vec3 sky = mix(toLin(uSkyHor), toLin(uSkyZen), pow(max(h,0.0001), 0.46));
-    sky += toLin(uSkyHor) * exp(-max(h,0.0) * 9.0) * 0.16;
-    float sd = max(dot(dir, normalize(uSunDir)), 0.0001);
-    float _s = max(sd, 0.0001);
-    sky += vec3(1.9,1.65,1.25)*pow(_s,480.0)*2.2
-         + vec3(1.1,0.88,0.60)*pow(_s,40.0)*0.24
-         + vec3(0.9,0.74,0.52)*pow(_s,7.0)*0.09;
+    vec3 horL = toLin(uSkyHor), zenL = toLin(uSkyZen);
+    vec3 sky = mix(horL, zenL, pow(max(h, 0.0001), 0.46));
+    sky += horL * exp(-max(h, 0.0) * 9.0) * 0.16;
+    float sd = max(dot(dir, sunD), 0.0001);
+    sky += vec3(1.9,1.65,1.25)*pow(sd,480.0)*2.2
+         + vec3(1.1,0.88,0.60)*pow(sd,40.0)*0.24
+         + vec3(0.9,0.74,0.52)*pow(sd,7.0)*0.09;
+    // Awan layered bergerak + pencahayaan matahari
+    if (dir.y > 0.015) {
+        vec2 wind = vec2(uTime * 0.028, uTime * 0.011);
+        vec2 uv = dir.xz / (dir.y + 0.16) * 0.72 + wind;
+        float n = cloudFbm(uv);
+        float d = smoothstep(0.47, 0.79, n);
+        // Sample tipis ke arah matahari buat bayangan & silver lining
+        vec2 sOff = sunD.xz * 0.22;
+        float nSun = cloudFbm(uv + sOff);
+        float lit = clamp((n - nSun) * 2.8 + 0.58, 0.0, 1.0);
+        float silver = pow(sd, 9.0) * (1.0 - d * 0.65) * 0.42;
+        vec3 cShadow = mix(zenL * 0.58, horL * 0.72, 0.55);
+        vec3 cLit = vec3(1.06, 1.01, 0.94);
+        vec3 cCol = mix(cShadow, cLit, lit) + vec3(1.0, 0.90, 0.72) * silver;
+        // Lapisan cirrus tinggi tipis
+        float cir = smoothstep(0.58, 0.88, cloudFbm(uv * 1.9 - wind * 0.45 + 7.3)) * 0.28;
+        float fade = smoothstep(0.015, 0.24, dir.y);
+        sky = mix(sky, mix(cLit, horL, 0.25), cir * fade);
+        sky = mix(sky, cCol, d * fade * 0.90);
+    }
     fragColor = vec4(pow(max(aces(sky), vec3(0.0001)), vec3(1.0 / 2.2)), 1.0);
 }
 )";
@@ -744,6 +787,7 @@ void sceneRenderFrame(float dt) {
         glUniform3f(uSkyRight, camRight.x, camRight.y, camRight.z); glUniform3f(uSkyUp, camUp.x, camUp.y, camUp.z);
         glUniform1f(uSkyTan, std::tan(fovRad * 0.5f)); glUniform1f(uSkyAsp, aspect);
         glUniform3f(uSkyHor, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]); glUniform3f(uSkyZen, rt.skyZen[0], rt.skyZen[1], rt.skyZen[2]);
+        { static float _clT = 0.0f; _clT += 0.016f; GLint _ut = glGetUniformLocation(g_skyProg, "uTime"); if (_ut >= 0) glUniform1f(_ut, _clT); }
         {float _sx=(sunDir.x),_sy=(sunDir.y),_sz=(sunDir.z),_fx=(camFwd.x),_fy=(camFwd.y),_fz=(camFwd.z),_rx=(camRight.x),_ry=(camRight.y),_rz=(camRight.z),_ux=(camUp.x),_uy=(camUp.y),_uz=(camUp.z),_zf=_sx*_fx+_sy*_fy+_sz*_fz;if(_zf>0.05f){float _nx=(_sx*_rx+_sy*_ry+_sz*_rz)/(_zf*(aspect)*(std::tan(fovRad * 0.5f)));float _ny=(_sx*_ux+_sy*_uy+_sz*_uz)/(_zf*(std::tan(fovRad * 0.5f)));float _ed=std::max(std::abs(_nx)-1.f,std::abs(_ny)-1.f);g_grX=_nx*0.5f+0.5f;g_grY=_ny*0.5f+0.5f;g_grV=std::clamp(_zf*1.3f,0.f,1.f)*std::clamp(1.f-_ed*0.65f,0.f,1.f)*std::clamp((_sy+0.02f)*6.f,0.f,1.f);}g_grR=rt.sunCol[0];g_grG=rt.sunCol[1];g_grB=rt.sunCol[2];}
         glBindVertexArray(g_skyVao); glDrawArrays(GL_TRIANGLES, 0, 3);
         glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
