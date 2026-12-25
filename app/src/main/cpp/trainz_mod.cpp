@@ -2112,9 +2112,10 @@ static void scnParseMeshTable(const std::string& cfgPath,
     }
     std::fclose(f);
     for (auto& e : out) {
-        std::string lr = lowStr(e.rel); auto it = byR.find(lr);
-        if (it == byR.end()) it = byB.find(lowStr(baseName(lr)));
-        if (it != byR.end() && it != byB.end()) e.path = it->second;
+        std::string lr = lowStr(e.rel);
+        auto itR = byR.find(lr);
+        if (itR != byR.end()) e.path = itR->second;
+        else { auto itB = byB.find(lowStr(baseName(lr))); if (itB != byB.end()) e.path = itB->second; }
     }
 }
 static LoadedMod* sceneryEnsureAsset(int idx) {
