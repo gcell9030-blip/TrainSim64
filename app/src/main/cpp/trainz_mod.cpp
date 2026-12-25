@@ -1,4 +1,5 @@
 #include "trainz_mod.h"
+#include <cstdarg>
 #include <android/log.h>
 #include <algorithm>
 #include <cctype>
@@ -44,7 +45,8 @@ struct AttPt { Mat4 xf; };
 struct MeshPart {
     GLuint vao = 0, vbo = 0, ibo = 0, texId = 0; GLsizei indexCount = 0;
     bool hasTex = false; int alphaMode = 0;
-    float opacity = 1.0f, baseCol[3] = {0.75f, 0.75f, 0.78f}, tyExtra = 0.0f;
+    float opacity = 1.0f, baseCol[3] = {0.75f, 0.75f, 0.78f}, tyExtra = 0.0f, wheelRadius = 0.47f, wheelDir = 1.0f;
+    bool isWheel = false;
     Mat4 glXf;
 };
 struct LoadedMod { int idx = -1, tris = 0; bool ready = false; std::vector<MeshPart> parts; std::vector<GLuint> textures; } g_cur;
@@ -210,48 +212,74 @@ void parseAtch(const uint8_t* p, size_t sz, std::unordered_map<std::string, AttP
         out[sl == std::string::npos ? ln : ln.substr(sl + 1)] = a; out[ln] = a;
     }
 }
-void parseSkelNode(const uint8_t* p, size_t sz, size_t& off, const Mat4& parentXf, std::unordered_map<std::string, Mat4>& out) {
-    if (off + 8 > sz) return;
-    while (off + 8 <= sz) {
-        const uint8_t* tag = p + off; uint32_t bsz = rdU32(p + off + 4);
-        if (off + 8 + (size_t)bsz > sz) break;
-        const uint8_t* bp = p + off + 8; off += 8 + bsz;
-        if (std::memcmp(tag, "BONE", 4) != 0 || bsz < 60) continue;
-        size_t bo = 0; uint32_t ver = rdU32(bp + bo); bo += 4;
-        if (ver != 100 || bo + 4 > bsz) continue;
-        uint32_t nlen = rdU32(bp + bo); bo += 4; size_t adv = (nlen + 3u) & ~3u;
-        if (nlen > 256 || bo + adv + 52 > bsz) continue;
-        std::string nm((const char*)(bp + bo), nlen); while (!nm.empty() && nm.back() == '\0') nm.pop_back();
-        bo += adv;
-        // Matrix 3x3 + pos (48 bytes) di akhir header BONE sebelum child count
-        Mat4 loc = m4Id();
-        float r0=rdF32(bp+bo+0), r1=rdF32(bp+bo+4), r2=rdF32(bp+bo+8);
-        if (r0*r0 + r1*r1 + r2*r2 > 1e-4f) {
-            loc.m[0]=r0; loc.m[1]=r1; loc.m[2]=r2;
-            loc.m[4]=rdF32(bp+bo+12); loc.m[5]=rdF32(bp+bo+16); loc.m[6]=rdF32(bp+bo+20);
-            loc.m[8]=rdF32(bp+bo+24); loc.m[9]=rdF32(bp+bo+28); loc.m[10]=rdF32(bp+bo+32);
+static int g_deferFrames = 0;
+static void tzFileLog(const char* fmt, ...) {
+    char buf[512];
+    va_list ap; va_start(ap, fmt); std::vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
+    FILE* f = std::fopen("/storage/emulated/0/TrainSim64/trainz_debug.log", "a");
+    if (f) { std::fprintf(f, "%s\n", buf); std::fclose(f); }
+}
+void parseSkelNode(const uint8_t* p, size_t sz, size_t& off, const Mat4& parentXf,
+                   std::unordered_map<std::string, Mat4>& out, int depth, int& budget) {
+    if (depth > 32 || budget <= 0 || off + 8 > sz) { off = sz; return; }
+    const uint8_t* tag = p + off;
+    uint32_t bsz = rdU32(p + off + 4);
+    if ((uint64_t)off + 8ULL + (uint64_t)bsz > (uint64_t)sz) { off = sz; return; }
+    const uint8_t* bp = p + off + 8;
+    off += 8 + (size_t)bsz;
+    if (std::memcmp(tag, "BONE", 4) != 0 || bsz < 16) return;
+    budget--;
+    size_t bo = 0;
+    uint32_t ver = rdU32(bp + bo); bo += 4;
+    if (ver != 100 || bo + 4 > bsz) return;
+    uint32_t nlen = rdU32(bp + bo); bo += 4;
+    size_t adv = ((size_t)nlen + 3u) & ~3u;
+    if (nlen > 256 || (uint64_t)bo + (uint64_t)adv + 32ULL > (uint64_t)bsz) return;
+    std::string nm((const char*)(bp + bo), nlen);
+    while (!nm.empty() && nm.back() == '\0') nm.pop_back();
+    bo += adv;
+
+    Mat4 loc = m4Id();
+    float px = rdF32(bp + bo + 0), py = rdF32(bp + bo + 4), pz = rdF32(bp + bo + 8);
+    float qx = rdF32(bp + bo + 12), qy = rdF32(bp + bo + 16), qz = rdF32(bp + bo + 20), qw = rdF32(bp + bo + 24);
+    if (std::isfinite(px) && std::isfinite(py) && std::isfinite(pz)) {
+        loc.m[12] = px; loc.m[13] = py; loc.m[14] = pz;
+    }
+    if (std::isfinite(qx) && std::isfinite(qy) && std::isfinite(qz) && std::isfinite(qw)) {
+        float ql = qx*qx + qy*qy + qz*qz + qw*qw;
+        if (ql > 0.25f && ql < 4.0f) {
+            float inv = 1.0f / std::sqrt(ql);
+            qx*=inv; qy*=inv; qz*=inv; qw*=inv;
+            float xx=qx*qx, yy=qy*qy, zz=qz*qz, xy=qx*qy, xz=qx*qz, yz=qy*qz, wx=qw*qx, wy=qw*qy, wz=qw*qz;
+            loc.m[0]=1.0f-2.0f*(yy+zz); loc.m[1]=2.0f*(xy+wz);      loc.m[2]=2.0f*(xz-wy);
+            loc.m[4]=2.0f*(xy-wz);      loc.m[5]=1.0f-2.0f*(xx+zz); loc.m[6]=2.0f*(yz+wx);
+            loc.m[8]=2.0f*(xz+wy);      loc.m[9]=2.0f*(yz-wx);      loc.m[10]=1.0f-2.0f*(xx+yy);
         }
-        loc.m[12]=rdF32(bp+bo+36); loc.m[13]=rdF32(bp+bo+40); loc.m[14]=rdF32(bp+bo+44);
-        bo += 48;
-        Mat4 world = m4Mul(parentXf, loc);
-        out[lowStr(nm)] = world;
-        if (bo + 4 <= bsz) {
-            uint32_t nChild = rdU32(bp + bo); bo += 4;
-            for (uint32_t ci = 0; ci < nChild && bo + 8 <= bsz; ++ci) {
-                parseSkelNode(bp, bsz, bo, world, out);
-            }
-        }
+    }
+    bo += 28;
+    uint32_t nChild = rdU32(bp + bo); bo += 4;
+    Mat4 world = m4Mul(parentXf, loc);
+    if (!nm.empty()) out[lowStr(nm)] = world;
+    if (nChild > 512) nChild = 512;
+    for (uint32_t ci = 0; ci < nChild && bo + 8 <= bsz && budget > 0; ++ci) {
+        size_t prev = bo;
+        parseSkelNode(bp, bsz, bo, world, out, depth + 1, budget);
+        if (bo <= prev) break;
     }
 }
 void parseSkel(const uint8_t* p, size_t sz, std::unordered_map<std::string, Mat4>& out) {
-    if (sz < 12) return;
-    size_t off = 4; // skip uint32 version (100)
-    parseSkelNode(p, sz, off, m4Id(), out);
+    if (sz < 12 || rdU32(p) != 100) return;
+    size_t off = 4; int budget = 2048;
+    while (off + 8 <= sz && budget > 0) {
+        size_t prev = off;
+        parseSkelNode(p, sz, off, m4Id(), out, 0, budget);
+        if (off <= prev) break;
+    }
 }
 void loadImFile(const std::string& path,
     const std::unordered_map<std::string, std::string>& byB, const std::unordered_map<std::string, std::string>& byR,
     std::unordered_map<std::string, TexInfo>& texCache, const Mat4& worldTz, bool isBogey,
-    std::unordered_map<std::string, AttPt>* attOut, std::unordered_map<std::string, AttPt>* attGlob, bool skipTinyFlat) {
+    std::unordered_map<std::string, AttPt>* attOut, std::unordered_map<std::string, AttPt>* attGlob, bool skipTinyFlat, float animDist = 0.0f, float wheelDir = 1.0f) {
     std::vector<uint8_t> b;
     if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) return;
     std::string imDir = dirName(path); float minZ = 0, maxZ = 1; bool hasInfo = false;
@@ -321,6 +349,12 @@ void loadImFile(const std::string& path,
                 if (ib != boneMap.end()) partTz = m4Mul(worldTz, ib->second);
             }
             MeshPart pt; pt.indexCount=(GLsizei)nI; pt.opacity=opacity; pt.glXf=tzToGl(partTz);
+            if (isBogey && !boneName.empty() &&
+                (boneName.find("roda") != std::string::npos || boneName.find("wheel") != std::string::npos || boneName.find("axle") != std::string::npos)) {
+                pt.isWheel = true;
+                pt.wheelRadius = (animDist > 0.2f) ? (animDist / 6.2831853f) : 0.47f;
+                pt.wheelDir = wheelDir;
+            }
             pt.baseCol[0]=bc[0]; pt.baseCol[1]=bc[1]; pt.baseCol[2]=bc[2];
             if (hasMat && !diffTex.empty()) {
                 TexInfo ti = loadTrainzTex(diffTex, imDir, byB, byR, texCache);
@@ -483,6 +517,9 @@ void main() {
 void ensureLoaded() {
     if (g_wantIdx < 0 || g_wantIdx >= (int)g_traincars.size()) return;
     if (g_cur.ready && g_cur.idx == g_wantIdx) return;
+    if (g_deferFrames > 0) { g_deferFrames--; return; }
+    std::remove("/storage/emulated/0/TrainSim64/trainz_debug.log");
+    tzFileLog("LOAD start idx=%d name=%s", g_wantIdx, g_traincars[g_wantIdx].name.c_str());
     freeLoaded(); g_cur.idx = g_wantIdx;
     const TrainzModInfo& m = g_traincars[g_wantIdx];
     g_curName = m.name; g_curCarDir = m.dir;
@@ -559,15 +596,30 @@ void ensureLoaded() {
         auto ia = atts.find(bg.slot == 0 ? "a.bog0" : "a.bog1");
         if (ia != atts.end()) bXf = ia->second.xf;
         if (bg.rev) bXf = m4Mul(bXf, m4RotZ(3.14159265f));
-        loadImFile(bIm, bb, br, texC, bXf, true, nullptr, nullptr, false); bogOk++;
+        float animDist = 0.0f;
+        if (!bc.empty()) {
+            std::ifstream af(bc); std::string al;
+            while (std::getline(af, al)) {
+                std::string tl = lowStr(trimStr(al));
+                if (tl.rfind("animdist", 0) == 0) {
+                    size_t sp = 8; while (sp < tl.size() && (tl[sp]==' '||tl[sp]=='\t')) sp++;
+                    animDist = std::strtof(tl.c_str() + sp, nullptr); break;
+                }
+            }
+        }
+        tzFileLog("BOGEY slot=%d rev=%d animdist=%.2f file=%s", bg.slot, bg.rev?1:0, animDist, bIm.c_str());
+        loadImFile(bIm, bb, br, texC, bXf, true, nullptr, nullptr, false, animDist, bg.rev ? -1.0f : 1.0f); bogOk++;
     }
     g_cur.ready = true; char buf[160];
     std::snprintf(buf, sizeof(buf), "%zu mesh | %dK tri | %zu tex | %d bogey%s", g_cur.parts.size(), g_cur.tris/1000, g_cur.textures.size(), bogOk, g_curHasHorn ? " | WAV" : "");
-    g_status = buf; TZLOG("Loaded '%s': %s", m.name.c_str(), buf);
+    g_status = buf; TZLOG("Loaded '%s': %s", m.name.c_str(), buf); tzFileLog("LOAD done: %s", buf);
 }
 void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
-    // rootFlip180: putar 180° di sumbu Y agar Trainz -Y (a.limfront) menghadap -Z (arah FWD)
-    const float* g = pt.glXf.m;
+    Mat4 gxf = pt.glXf;
+    if (pt.isWheel && pt.wheelRadius > 0.1f && std::fabs(tz) > 0.0001f) {
+        gxf = m4Mul(gxf, m4RotX((-tz) / pt.wheelRadius * pt.wheelDir));
+    }
+    const float* g = gxf.m;
     std::memcpy(m, g, 64);
     m[0] = -g[0]; m[2] = -g[2];
     m[4] = -g[4]; m[6] = -g[6];
@@ -644,7 +696,7 @@ void trainzSyncAudio(int notch0to8, bool driving, bool hornHeld, bool muted) {
     }
     g_env->CallStaticVoidMethod(g_audCls, g_audStateMid, (jint)notch0to8, (jboolean)driving, (jboolean)hornHeld, (jboolean)muted);
 }
-void trainzRequestLoad(int traincarIdx) { g_wantIdx = traincarIdx; g_cur.ready = false; if (traincarIdx>=0 && traincarIdx<(int)g_traincars.size()) g_curName=g_traincars[traincarIdx].name; }
+void trainzRequestLoad(int traincarIdx) { g_wantIdx = traincarIdx; g_cur.ready = false; g_deferFrames = 2; g_status = "Memuat mod..."; if (traincarIdx>=0 && traincarIdx<(int)g_traincars.size()) g_curName=g_traincars[traincarIdx].name; }
 void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz) {
     (void)uShLS; (void)ls16; ensureLoaded(); if (!g_cur.ready || uShModel < 0) return;
     glDisable(GL_CULL_FACE);

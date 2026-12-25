@@ -20,6 +20,7 @@ public final class TrainzAudio {
     private static int engNotch = 1, engPos = 0, hornState = 0, hornPos = 0;
     private static boolean engTrans = false, prevHorn = false;
     private static String lastKey = "";
+    private static volatile int loadSeq = 0;
 
     private static int u16(byte[] b, int o) { return (b[o] & 255) | ((b[o + 1] & 255) << 8); }
     private static int i32(byte[] b, int o) {
@@ -72,27 +73,39 @@ public final class TrainzAudio {
     }
 
     public static void loadMod(String carDir, String hornDir, String engDir) {
-        String key = (carDir==null?"":carDir) + "|" + (hornDir==null?"":hornDir) + "|" + (engDir==null?"":engDir);
+        final String cDir = carDir == null ? "" : carDir;
+        final String hDir = hornDir == null ? "" : hornDir;
+        final String eDir = engDir == null ? "" : engDir;
+        final String key = cDir + "|" + hDir + "|" + eDir;
         if (key.equals(lastKey)) return;
         lastKey = key;
-        short[] hs = readWav(findCi(hornDir, "horn_start.wav"));
-        short[] hl = readWav(findCi(hornDir, "horn_loop.wav"));
-        short[] he = readWav(findCi(hornDir, "horn_end.wav"));
-        short[] h1 = readWav(findCi(hornDir, "horn.wav"));
-        short[][] id = new short[9][], up = new short[9][], dn = new short[9][];
-        for (int n = 1; n <= 8; ++n) {
-            id[n] = readWav(findCi(engDir, "idle " + n + ".wav"));
-            if (n < 8) up[n] = readWav(findCi(engDir, "up " + n + " - " + (n + 1) + ".wav"));
-            if (n > 1) dn[n] = readWav(findCi(engDir, "down " + n + " - " + (n - 1) + ".wav"));
-        }
-        if (id[1] == null) id[1] = readWav(findCi(carDir, "idle.wav"));
-        synchronized (LOCK) {
-            hornStart = hs; hornLoop = hl; hornEnd = he; hornSingle = h1;
-            System.arraycopy(id, 0, IDLE, 0, 9); System.arraycopy(up, 0, UP, 0, 9); System.arraycopy(dn, 0, DOWN, 0, 9);
-            engNotch = 1; engTrans = false; engPos = 0; hornState = 0; hornPos = 0; engClip = IDLE[1];
-            for (int n = 1; n <= 8 && engClip == null; ++n) { engClip = IDLE[n]; engNotch = n; }
-        }
-        ensureThread();
+        final int seq = ++loadSeq;
+        Thread t = new Thread(() -> {
+            try {
+                short[] hs = readWav(findCi(hDir, "horn_start.wav"));
+                short[] hl = readWav(findCi(hDir, "horn_loop.wav"));
+                short[] he = readWav(findCi(hDir, "horn_end.wav"));
+                short[] h1 = readWav(findCi(hDir, "horn.wav"));
+                short[][] id = new short[9][], up = new short[9][], dn = new short[9][];
+                for (int n = 1; n <= 8; ++n) {
+                    if (seq != loadSeq) return;
+                    id[n] = readWav(findCi(eDir, "idle " + n + ".wav"));
+                    if (n < 8) up[n] = readWav(findCi(eDir, "up " + n + " - " + (n + 1) + ".wav"));
+                    if (n > 1) dn[n] = readWav(findCi(eDir, "down " + n + " - " + (n - 1) + ".wav"));
+                }
+                if (id[1] == null) id[1] = readWav(findCi(cDir, "idle.wav"));
+                if (seq != loadSeq) return;
+                synchronized (LOCK) {
+                    hornStart = hs; hornLoop = hl; hornEnd = he; hornSingle = h1;
+                    System.arraycopy(id, 0, IDLE, 0, 9); System.arraycopy(up, 0, UP, 0, 9); System.arraycopy(dn, 0, DOWN, 0, 9);
+                    engNotch = 1; engTrans = false; engPos = 0; hornState = 0; hornPos = 0; engClip = IDLE[1];
+                    for (int n = 1; n <= 8 && engClip == null; ++n) { engClip = IDLE[n]; engNotch = n; }
+                }
+                ensureThread();
+            } catch (Throwable ignored) {}
+        }, "TrainzAudioLoad");
+        t.setDaemon(true);
+        t.start();
     }
 
     public static void setState(int notch0to8, boolean driveActive, boolean hornDown, boolean isMuted) {
@@ -111,6 +124,7 @@ public final class TrainzAudio {
             if (minB <= 0) minB = 4096;
             track = new AudioTrack(AudioManager.STREAM_MUSIC, SR, AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, Math.max(minB, 4096), AudioTrack.MODE_STREAM);
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) { running = false; return; }
             track.play(); short[] buf = new short[1024];
             while (running) {
                 if (muted || (!active && hornState == 0 && !hornHeld)) {
