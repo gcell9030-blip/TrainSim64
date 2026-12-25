@@ -734,6 +734,36 @@ void sceneRenderFrame(float dt) {
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     bool driveView = (g_app.screen == SCR_DRIVE || g_app.screen == SCR_LOADING || (g_app.screen == SCR_OPTIONS && g_app.prevScreen == SCR_DRIVE));
     Vec3 sunDir = studio ? vNorm({0.55f, 0.80f, 0.45f}) : vNorm({rt.sunDir[0], rt.sunDir[1], rt.sunDir[2]});
+    float sCol[3] = {rt.sunCol[0], rt.sunCol[1], rt.sunCol[2]};
+    float sHor[3] = {rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]};
+    float sZen[3] = {rt.skyZen[0], rt.skyZen[1], rt.skyZen[2]};
+    if (driveView) {
+        float hr = std::fmod(g_app.clockH.load() + g_app.clockM.load() / 60.0f, 24.0f);
+        if (hr < 0.0f) hr += 24.0f;
+        struct SkyKf { float h, el, az, sr, sg, sb, hr_, hg, hb, zr, zg, zb; };
+        static const SkyKf kK[] = {
+            { 0.0f, 0.50f, 0.55f, 0.38f,0.46f,0.72f, 0.08f,0.12f,0.22f, 0.03f,0.05f,0.13f},
+            { 5.0f, 0.18f, 1.35f, 0.50f,0.46f,0.66f, 0.24f,0.23f,0.36f, 0.07f,0.10f,0.22f},
+            { 6.5f, 0.18f, 1.45f, 1.00f,0.72f,0.46f, 0.90f,0.62f,0.42f, 0.24f,0.42f,0.74f},
+            { 9.5f, 0.68f, 0.95f, 1.00f,0.96f,0.88f, 0.72f,0.84f,0.96f, 0.24f,0.52f,0.92f},
+            {12.5f, 1.02f, 0.25f, 1.00f,0.98f,0.94f, 0.74f,0.86f,0.98f, 0.20f,0.48f,0.94f},
+            {16.5f, 0.46f,-0.85f, 1.00f,0.86f,0.68f, 0.86f,0.74f,0.58f, 0.26f,0.46f,0.82f},
+            {17.8f, 0.16f,-1.28f, 1.00f,0.58f,0.32f, 0.94f,0.52f,0.28f, 0.26f,0.34f,0.64f},
+            {18.9f, 0.12f,-1.42f, 0.82f,0.44f,0.36f, 0.56f,0.30f,0.32f, 0.11f,0.14f,0.32f},
+            {20.0f, 0.44f,-0.65f, 0.38f,0.46f,0.72f, 0.08f,0.12f,0.22f, 0.03f,0.05f,0.13f},
+            {24.0f, 0.50f, 0.55f, 0.38f,0.46f,0.72f, 0.08f,0.12f,0.22f, 0.03f,0.05f,0.13f},
+        };
+        int ki = 0; while (ki < 8 && hr > kK[ki+1].h) ++ki;
+        const auto& a = kK[ki]; const auto& b = kK[ki+1];
+        float t = std::clamp((hr - a.h) / std::max(0.001f, b.h - a.h), 0.0f, 1.0f);
+        t = t * t * (3.0f - 2.0f * t);
+        auto L = [&](float x, float y){ return x + (y - x) * t; };
+        float el = L(a.el, b.el), az = L(a.az, b.az);
+        sunDir = vNorm({std::sin(az)*std::cos(el), std::sin(el), std::cos(az)*std::cos(el)});
+        sCol[0]=L(a.sr,b.sr); sCol[1]=L(a.sg,b.sg); sCol[2]=L(a.sb,b.sb);
+        sHor[0]=L(a.hr_,b.hr_); sHor[1]=L(a.hg,b.hg); sHor[2]=L(a.hb,b.hb);
+        sZen[0]=L(a.zr,b.zr); sZen[1]=L(a.zg,b.zg); sZen[2]=L(a.zb,b.zb);
+    }
     Vec3 lTarget = {0.0f, 1.0f, tz};
     Vec3 lPos = {lTarget.x + sunDir.x * 48.0f, lTarget.y + sunDir.y * 48.0f, lTarget.z + sunDir.z * 48.0f};
     Mat4 lightSpace = matMul(matOrtho(-28.0f, 28.0f, -24.0f, 24.0f, 2.0f, 120.0f), matLookAt(lPos, lTarget, {0,1,0}));
@@ -749,7 +779,7 @@ void sceneRenderFrame(float dt) {
     glBindFramebuffer(GL_FRAMEBUFFER, g_msaaActive ? g_msaaFbo : g_sceneFbo);
     g_grV=0.0f;
     glViewport(0, 0, rw, rh);
-    if (studio) glClearColor(1.0f, 1.0f, 1.0f, 1.0f); else glClearColor(0.55f, 0.72f, 0.90f, 1.0f);
+    if (studio) glClearColor(1.0f, 1.0f, 1.0f, 1.0f); else glClearColor(sHor[0], sHor[1], sHor[2], 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     Vec3 camPos, target;
@@ -808,9 +838,9 @@ void sceneRenderFrame(float dt) {
         glUniform3f(uSkySun, sunDir.x, sunDir.y, sunDir.z); glUniform3f(uSkyFwd, camFwd.x, camFwd.y, camFwd.z);
         glUniform3f(uSkyRight, camRight.x, camRight.y, camRight.z); glUniform3f(uSkyUp, camUp.x, camUp.y, camUp.z);
         glUniform1f(uSkyTan, std::tan(fovRad * 0.5f)); glUniform1f(uSkyAsp, aspect);
-        glUniform3f(uSkyHor, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]); glUniform3f(uSkyZen, rt.skyZen[0], rt.skyZen[1], rt.skyZen[2]);
+        glUniform3f(uSkyHor, sHor[0], sHor[1], sHor[2]); glUniform3f(uSkyZen, sZen[0], sZen[1], sZen[2]);
         { static float _clT = 0.0f; _clT += 0.016f; GLint _ut = glGetUniformLocation(g_skyProg, "uTime"); if (_ut >= 0) glUniform1f(_ut, _clT); }
-        {float _sx=(sunDir.x),_sy=(sunDir.y),_sz=(sunDir.z),_fx=(camFwd.x),_fy=(camFwd.y),_fz=(camFwd.z),_rx=(camRight.x),_ry=(camRight.y),_rz=(camRight.z),_ux=(camUp.x),_uy=(camUp.y),_uz=(camUp.z),_zf=_sx*_fx+_sy*_fy+_sz*_fz;if(_zf>0.05f){float _nx=(_sx*_rx+_sy*_ry+_sz*_rz)/(_zf*(aspect)*(std::tan(fovRad * 0.5f)));float _ny=(_sx*_ux+_sy*_uy+_sz*_uz)/(_zf*(std::tan(fovRad * 0.5f)));float _ed=std::max(std::abs(_nx)-1.f,std::abs(_ny)-1.f);g_grX=_nx*0.5f+0.5f;g_grY=_ny*0.5f+0.5f;g_grV=std::clamp(_zf*1.3f,0.f,1.f)*std::clamp(1.f-_ed*0.65f,0.f,1.f)*std::clamp((_sy+0.02f)*6.f,0.f,1.f);}g_grR=rt.sunCol[0];g_grG=rt.sunCol[1];g_grB=rt.sunCol[2];}
+        {float _sx=(sunDir.x),_sy=(sunDir.y),_sz=(sunDir.z),_fx=(camFwd.x),_fy=(camFwd.y),_fz=(camFwd.z),_rx=(camRight.x),_ry=(camRight.y),_rz=(camRight.z),_ux=(camUp.x),_uy=(camUp.y),_uz=(camUp.z),_zf=_sx*_fx+_sy*_fy+_sz*_fz;if(_zf>0.05f){float _nx=(_sx*_rx+_sy*_ry+_sz*_rz)/(_zf*(aspect)*(std::tan(fovRad * 0.5f)));float _ny=(_sx*_ux+_sy*_uy+_sz*_uz)/(_zf*(std::tan(fovRad * 0.5f)));float _ed=std::max(std::abs(_nx)-1.f,std::abs(_ny)-1.f);g_grX=_nx*0.5f+0.5f;g_grY=_ny*0.5f+0.5f;g_grV=std::clamp(_zf*1.3f,0.f,1.f)*std::clamp(1.f-_ed*0.65f,0.f,1.f)*std::clamp((_sy+0.02f)*6.f,0.f,1.f);}g_grR=sCol[0];g_grG=sCol[1];g_grB=sCol[2];}
         glBindVertexArray(g_skyVao); glDrawArrays(GL_TRIANGLES, 0, 3);
         glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
     }
@@ -818,7 +848,7 @@ void sceneRenderFrame(float dt) {
     glUseProgram(g_mainProg); glUniformMatrix4fv(uVP, 1, GL_FALSE, vp.m); glUniformMatrix4fv(uLS, 1, GL_FALSE, lightSpace.m);
     glUniform3f(uSun, sunDir.x, sunDir.y, sunDir.z); glUniform3f(uCam, camPos.x, camPos.y, camPos.z);
     glUniform1f(uFogD, fogD); glUniform1i(uShMode, surveyor ? 0 : g_app.cfg.shadowQ); glUniform1i(uStudio, studio ? 1 : 0);
-    glUniform3f(uSunCol, rt.sunCol[0], rt.sunCol[1], rt.sunCol[2]); glUniform3f(uFogCol, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]);
+    glUniform3f(uSunCol, sCol[0], sCol[1], sCol[2]); glUniform3f(uFogCol, sHor[0], sHor[1], sHor[2]);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
     bool hlFwd=(g_app.leverVal[0]!=0); glUniform1i(uHLOn,(!studio&&!surveyor&&g_app.headlightOn)?1:0); glUniform3f(uHLPos,0.0f,2.85f,tz+(hlFwd?-6.2f:6.2f)); glUniform3f(uHLDir,0.0f,-0.08f,hlFwd?-1.0f:1.0f);
     auto drawSvObjs = [&](bool hiSel) {
@@ -847,22 +877,22 @@ void sceneRenderFrame(float dt) {
         }
         if (!batch.empty())
             sceneryDrawBatch(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
-                rt.sunCol, rt.skyHor, fogD, batch.data(), (int)batch.size());
+                sCol, sHor, fogD, batch.data(), (int)batch.size());
     };
     if (studio) {
         dBox(true, 0, -0.02f, 0, 80.0f, 0.04f, 80.0f, 1, 1, 1, 0.0f, 3);
-        { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
+        { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, sCol, sHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
     } else if (surveyor) {
         drawSurveyorWorld();
         if (g_app.selectedMod >= 0)
             trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
-                rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, 0.0f);
+                sCol, sHor, fogD, g_app.cfg.shadowQ, false, 0.0f, 0.0f);
         drawSvObjs(true);
     } else {
         drawWorld(true, tz);
         if (g_app.selectedMod >= 0)
             trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x,
-                rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz);
+                sCol, sHor, fogD, g_app.cfg.shadowQ, false, 0.0f, tz);
         drawSvObjs(false);
         drawSvSplines(false);
     }
