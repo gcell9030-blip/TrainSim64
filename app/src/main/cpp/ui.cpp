@@ -334,6 +334,11 @@ void drawOptions(const Metrics& m) {
     uiRRect(df.x, df.y, df.w, df.h, 7*u, 0.95f, 0.65f, 0.25f, 0.45f, 1.0f*u);
     uiText("RESET DEFAULT", df.x + df.w*0.5f, df.y + df.h*0.5f, 9.8f*u, 1, true, 1, 0.92f, 0.80f, 1, false);
 
+    static const char* kTpL[5] = {"WAKTU: AUTO","WAKTU: PAGI","WAKTU: SIANG","WAKTU: SORE","WAKTU: MALAM"};
+    Rect wt = {px + 162*u, m.h - 50*u, 148*u, 32*u};
+    uiRRect(wt.x, wt.y, wt.w, wt.h, 7*u, 0.14f, 0.24f, 0.36f, 0.94f);
+    uiRRect(wt.x, wt.y, wt.w, wt.h, 7*u, 0.32f, 0.72f, 0.98f, 0.55f, 1.0f*u);
+    uiText(kTpL[std::clamp(g_app.cfg.timePreset,0,4)], wt.x+wt.w*0.5f, wt.y+wt.h*0.5f, 9.6f*u, 1, true, 0.92f,0.97f,1.0f,1, false);
     Rect bk = backBtnRect(m);
     uiRRect(bk.x, bk.y, bk.w, bk.h, 7*u, 0.16f, 0.54f, 0.90f, 0.96f);
     uiText("KEMBALI", bk.x + bk.w*0.5f, bk.y + bk.h*0.5f, 11.2f*u, 1, true, 1, 1, 1, 1);
@@ -359,8 +364,14 @@ void drawDriveHud(const Metrics& m) {
     uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.8f, 0.86f, 0.94f, 0.35f, 1.0f*u);
     uiText("OPT", ob.x + ob.w*0.5f, ob.y + ob.h*0.5f, 9.8f*u, 1, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
     uiText(topBuf, 144*u, 20*u, 10.5f*u, 0, true, 0.95f, 0.97f, 1.0f, 0.95f);
-    std::snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d", g_app.clockH.load(), g_app.clockM.load());
-    uiText(clkBuf, m.w - 14*u, 20*u, 12*u, 2, true, 0.96f, 0.98f, 1.0f, 0.95f);
+    static const char* kTpN[5] = {"AUTO","PAGI","SIANG","SORE","MALAM"};
+    int tp = std::clamp(g_app.cfg.timePreset, 0, 4);
+    if (tp == 0) std::snprintf(clkBuf, sizeof(clkBuf), "%02d:%02d", g_app.clockH.load(), g_app.clockM.load());
+    else std::snprintf(clkBuf, sizeof(clkBuf), "%s", kTpN[tp]);
+    Rect cb = {m.w - 78*u, 8*u, 66*u, 24*u};
+    uiRRect(cb.x, cb.y, cb.w, cb.h, 6*u, 0.09f, 0.12f, 0.16f, 0.78f);
+    uiRRect(cb.x, cb.y, cb.w, cb.h, 6*u, 0.35f, 0.72f, 0.98f, tp==0?0.35f:0.80f, 1.0f*u);
+    uiText(clkBuf, cb.x + cb.w*0.5f, cb.y + cb.h*0.5f, 9.6f*u, 1, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
 
     // Driver portrait & smooth scrolling track strip
     float ax = 14*u, ay = m.h - 54*u, aw = 42*u;
@@ -965,6 +976,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 }
             }
             if (inRect({px + 20*u, m.h - 50*u, 132*u, 32*u}, x, y)) { g_app.cfg = Settings{}; g_app.cfgDirty = true; }
+            else if (inRect({px + 162*u, m.h - 50*u, 148*u, 32*u}, x, y)) { g_app.cfg.timePreset = (g_app.cfg.timePreset + 1) % 5; g_app.cfgDirty = true; }
             else if (inRect(backBtnRect(m), x, y)) g_app.screen = g_app.prevScreen;
             return;
         }
@@ -1138,6 +1150,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         } else {
             if (inRect({12*u, 8*u, 64*u, 24*u}, x, y)) { g_app.screen = SCR_MENU; return; }
             if (inRect({82*u, 8*u, 52*u, 24*u}, x, y)) { g_app.prevScreen = SCR_DRIVE; g_app.screen = SCR_OPTIONS; return; }
+            if (inRect({m.w - 78*u, 8*u, 66*u, 24*u}, x, y)) { g_app.cfg.timePreset = (g_app.cfg.timePreset + 1) % 5; g_app.cfgDirty = true; return; }
             if (std::abs(y - m.iconY) <= 15*u) for (int i = 0; i < 5; ++i) if (std::abs(x - slotCx(m, i)) <= m.slotW*0.46f) {
                 if (i == 0) g_app.headlightOn = !g_app.headlightOn;
                 else if (i == 1) { g_app.hornFlash = (g_app.selectedMod >= 0 ? 1.0f : 0.55f); if (g_app.cfg.soundOn) g_app.hornTrig = true; }

@@ -738,7 +738,9 @@ void sceneRenderFrame(float dt) {
     float sHor[3] = {rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]};
     float sZen[3] = {rt.skyZen[0], rt.skyZen[1], rt.skyZen[2]};
     if (driveView) {
-        float hr = std::fmod(g_app.clockH.load() + g_app.clockM.load() / 60.0f, 24.0f);
+        static const float kTP[5] = {-1.0f, 6.7f, 12.2f, 17.5f, 21.5f};
+        int tp = std::clamp(g_app.cfg.timePreset, 0, 4);
+        float hr = (tp == 0) ? std::fmod(g_app.clockH.load() + g_app.clockM.load() / 60.0f, 24.0f) : kTP[tp];
         if (hr < 0.0f) hr += 24.0f;
         struct SkyKf { float h, el, az, sr, sg, sb, hr_, hg, hb, zr, zg, zb; };
         static const SkyKf kK[] = {
