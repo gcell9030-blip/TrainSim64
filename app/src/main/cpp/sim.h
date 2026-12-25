@@ -258,7 +258,6 @@ int fpsCap = 1;      // 0=30, 1=60
 int unitMph = 0;     // 0=KM/H, 1=MPH
 int soundOn = 1;     // 0=OFF, 1=ON
 int timePreset = 0;  // 0=AUTO, 1=PAGI, 2=SIANG, 3=SORE, 4=MALAM
-int timePreset = 0;  // 0=AUTO, 1=PAGI, 2=SIANG, 3=SORE, 4=MALAM
 };
 struct TrainDef {
 const char* name;
