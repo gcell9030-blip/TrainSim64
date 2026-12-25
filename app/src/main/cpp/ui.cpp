@@ -1,5 +1,6 @@
 #include <chrono>
 #include "sim.h"
+#include "sv_io.h"
 #include "trainz_mod.h"
 #include <cstdio>
 #include <cstring>
@@ -647,6 +648,7 @@ void drawSvCamControls(const Metrics& m) {
 }
 void drawSurveyor(const Metrics& m) {
     svCamTick(); drawSvCamControls(m);
+    svEnsureRouteLoaded(g_app.sv, std::clamp(g_app.selectedRoute, 0, kRouteCount - 1));
     float u = m.u; const auto& sv = g_app.sv;
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     int nW = svCountJunctions(sv);
@@ -661,7 +663,7 @@ void drawSurveyor(const Metrics& m) {
     };
     topBtn(svTopRect(m,0), "MENU", false, 0,0,0);
     topBtn(svTopRect(m,1), "UNDO", !sv.undoStack.empty(), 0.14f,0.40f,0.68f, sv.undoStack.empty());
-    topBtn(svTopRect(m,2), "SAVE", false, 0,0,0);
+    topBtn(svTopRect(m,2), "SAVE", sv.dirty, 0.16f,0.56f,0.34f);
     float bL = 152*u, bR = m.w - 234*u, bW = bR - bL;
     if (bW > 64*u) {
         uiRRect(bL, 4*u, bW, 24*u, 5*u, 0.04f, 0.06f, 0.09f, 0.78f);
@@ -960,7 +962,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 auto& sv = g_app.sv;
                 if (inRect(svTopRect(m,0), x, y)) { g_svUiTouch = true; g_app.screen = SCR_MENU; return; }
                 if (inRect(svTopRect(m,1), x, y)) { g_svUiTouch = true; std::snprintf(sv.status, sizeof(sv.status), svPopUndo(sv)?"UNDO berhasil":"Tidak ada riwayat UNDO"); return; }
-                if (inRect(svTopRect(m,2), x, y)) { g_svUiTouch = true; std::snprintf(sv.status, sizeof(sv.status), "SAVE di Tahap 1D"); return; }
+                if (inRect(svTopRect(m,2), x, y)) { g_svUiTouch = true; svSaveRoute(sv, std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)); return; }
                 if (inRect(svTopRect(m,3), x, y)) { g_svUiTouch = true; sv.showGrid = !sv.showGrid; std::snprintf(sv.status, sizeof(sv.status), sv.showGrid?"Grid aktif":"Grid mati"); return; }
                 if (inRect(svTopRect(m,4), x, y)) { g_svUiTouch = true; sv.snapGrid = !sv.snapGrid; std::snprintf(sv.status, sizeof(sv.status), sv.snapGrid?"Snap 5m aktif":"Snap bebas"); return; }
                 if (inRect(svTopRect(m,5), x, y)) { g_svUiTouch = true; sv.camOrbit = !sv.camOrbit; std::snprintf(sv.status, sizeof(sv.status), sv.camOrbit?"Kamera: ORBIT":"Kamera: PAN"); return; }
