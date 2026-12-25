@@ -42,6 +42,7 @@ Mat4 tzToGl(const Mat4& t) {
     return g;
 }
 struct AttPt { Mat4 xf; };
+struct CabCam { float pos[3] = {0,0,0}; float yaw = 0.0f, pitch = 0.0f; };
 struct MeshPart {
     GLuint vao = 0, vbo = 0, ibo = 0, texId = 0; GLsizei indexCount = 0;
     bool hasTex = false; int alphaMode = 0;
@@ -49,7 +50,10 @@ struct MeshPart {
     bool isWheel = false;
     Mat4 glXf;
 };
-struct LoadedMod { int idx = -1, tris = 0; bool ready = false; std::vector<MeshPart> parts; std::vector<GLuint> textures; } g_cur;
+struct LoadedMod {
+    bool flip180 = true;
+    std::vector<CabCam> cabCams;
+    int cabCamIdx = 0; int idx = -1, tris = 0; bool ready = false; std::vector<MeshPart> parts; std::vector<GLuint> textures; } g_cur;
 int g_wantIdx = -1;
 GLuint g_tzProg = 0;
 GLint uTzVP=-1, uTzMod=-1, uTzLS=-1, uTzTex=-1, uTzShMap=-1, uTzHasTex=-1, uTzAlphaMode=-1, uTzStudio=-1, uTzShMode=-1;
@@ -193,23 +197,32 @@ TexInfo loadTrainzTex(const std::string& matTexPath, const std::string& imDir,
 }
 void parseAtch(const uint8_t* p, size_t sz, std::unordered_map<std::string, AttPt>& out) {
     if (sz < 8) return;
-    uint32_t ver = rdU32(p), cnt = rdU32(p + 4); if (ver != 100 || cnt > 2048) return;
-    for (uint32_t i = 0, off = 8; i < cnt && off + 4 <= sz; ++i) {
-        uint32_t nlen = rdU32(p + off); off += 4; size_t adv = (nlen + 3u) & ~3u;
-        if (nlen > 512 || off + adv + 48 > sz) break;
-        std::string nm((const char*)(p + off), nlen); while (!nm.empty() && nm.back() == '\0') nm.pop_back();
-        off += (uint32_t)adv;
+    uint32_t ver = rdU32(p), cnt = rdU32(p + 4);
+    if (ver < 100 || ver > 105) return;
+    size_t off = 8;
+    if (cnt > 4096) cnt = 4096;
+    for (uint32_t i = 0; i < cnt && off + 4 <= sz; ++i) {
+        uint32_t nlen = rdU32(p + off); off += 4;
+        size_t adv = ((size_t)nlen + 3u) & ~3u;
+        if (nlen > 256 || (uint64_t)off + (uint64_t)adv + 48ULL > (uint64_t)sz) break;
+        std::string nm((const char*)(p + off), nlen);
+        while (!nm.empty() && nm.back() == '\0') nm.pop_back();
+        off += adv;
         AttPt a; a.xf = m4Id();
-        float r0=rdF32(p+off+0), r1=rdF32(p+off+4), r2=rdF32(p+off+8);
-        if (r0*r0 + r1*r1 + r2*r2 > 1e-4f) {
-            a.xf.m[0]=r0; a.xf.m[1]=r1; a.xf.m[2]=r2;
-            a.xf.m[4]=rdF32(p+off+12); a.xf.m[5]=rdF32(p+off+16); a.xf.m[6]=rdF32(p+off+20);
-            a.xf.m[8]=rdF32(p+off+24); a.xf.m[9]=rdF32(p+off+28); a.xf.m[10]=rdF32(p+off+32);
-        }
-        a.xf.m[12]=rdF32(p+off+36); a.xf.m[13]=rdF32(p+off+40); a.xf.m[14]=rdF32(p+off+44);
+        float f[12]; bool okF = true;
+        for (int k = 0; k < 12; ++k) { f[k] = rdF32(p + off + k * 4); if (!std::isfinite(f[k])) okF = false; }
         off += 48;
-        std::string ln = lowStr(nm); size_t sl = ln.find_last_of('/');
-        out[sl == std::string::npos ? ln : ln.substr(sl + 1)] = a; out[ln] = a;
+        if (!okF) continue;
+        a.xf.m[0]=f[0]; a.xf.m[1]=f[1]; a.xf.m[2]=f[2];
+        a.xf.m[4]=f[3]; a.xf.m[5]=f[4]; a.xf.m[6]=f[5];
+        a.xf.m[8]=f[6]; a.xf.m[9]=f[7]; a.xf.m[10]=f[8];
+        a.xf.m[12]=f[9]; a.xf.m[13]=f[10]; a.xf.m[14]=f[11];
+        std::string ln = lowStr(nm);
+        size_t sl = ln.find_last_of('/');
+        if (!ln.empty()) {
+            out[sl == std::string::npos ? ln : ln.substr(sl + 1)] = a;
+            out[ln] = a;
+        }
     }
 }
 static int g_deferFrames = 0;
@@ -279,117 +292,203 @@ void parseSkel(const uint8_t* p, size_t sz, std::unordered_map<std::string, Mat4
 void loadImFile(const std::string& path,
     const std::unordered_map<std::string, std::string>& byB, const std::unordered_map<std::string, std::string>& byR,
     std::unordered_map<std::string, TexInfo>& texCache, const Mat4& worldTz, bool isBogey,
-    std::unordered_map<std::string, AttPt>* attOut, std::unordered_map<std::string, AttPt>* attGlob, bool skipTinyFlat, float animDist = 0.0f, float wheelDir = 1.0f) {
+    std::unordered_map<std::string, AttPt>* attOut, std::unordered_map<std::string, AttPt>* attGlob,
+    bool skipTinyFlat, float animDist = 0.0f, float wheelDir = 1.0f) {
     std::vector<uint8_t> b;
-    if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) return;
+    if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) {
+        tzFileLog("IM SKIP (bukan JIRF/IDXM valid): %s", baseName(path).c_str());
+        return;
+    }
     std::string imDir = dirName(path); float minZ = 0, maxZ = 1; bool hasInfo = false;
     std::unordered_map<std::string, Mat4> boneMap;
-    size_t startPart = g_cur.parts.size(); int fileTris = 0;
+
     for (size_t pos = 12; pos + 8 <= b.size();) {
         const uint8_t* tag = b.data() + pos; uint32_t sz = rdU32(b.data() + pos + 4);
-        if (pos + 8 + (size_t)sz > b.size()) break;
-        const uint8_t* pay = b.data() + pos + 8; pos += 8 + sz;
-        if (!std::memcmp(tag, "INFO", 4) && sz >= 68) { minZ = rdF32(pay+52); maxZ = rdF32(pay+64); hasInfo = true; }
-        else if (!std::memcmp(tag, "SKEL", 4)) parseSkel(pay, sz, boneMap);
-        else if (!std::memcmp(tag, "ATCH", 4)) { if (attOut) parseAtch(pay, sz, *attOut); if (attGlob) parseAtch(pay, sz, *attGlob); }
-        else if (!std::memcmp(tag, "CHNK", 4) && sz > 16) {
-            std::string diffTex; float opacity = 1.0f, bc[3] = {0.8f, 0.8f, 0.82f};
-            bool hasMat = false, hasGeom = false; size_t gOff = 0, gSz = 0;
-            for (size_t sp = 8; sp + 8 <= sz;) {
-                const uint8_t* st = pay + sp; uint32_t ss = rdU32(pay + sp + 4);
-                if (sp + 8 + (size_t)ss > sz) break;
-                const uint8_t* subp = pay + sp + 8;
-                if (!std::memcmp(st, "MATL", 4) && ss >= 96) {
-                    uint32_t mver = rdU32(subp), nlen = rdU32(subp + 4); size_t adv = (nlen + 3u) & ~3u;
-                    if (mver == 103 && 8 + adv + 64 <= ss) {
-                        size_t mp = 8 + adv; uint32_t nProps = rdU32(subp + mp); mp += 4;
-                        if (nProps == 0 && mp + 60 <= ss) {
-                            mp += 4; opacity = std::clamp(rdF32(subp + mp), 0.0f, 1.0f); mp += 16;
-                            for (int c = 0; c < 3; ++c) bc[c] = std::clamp(rdF32(subp + mp + c*4), 0.0f, 1.0f);
-                            mp += 40;
-                            if (mp + 4 <= ss) {
-                                uint32_t nTex = rdU32(subp + mp); mp += 4; std::string firstTex;
-                                for (uint32_t ti = 0; ti < nTex && mp + 8 <= ss; ++ti) {
-                                    uint32_t tType = rdU32(subp + mp), tLen = rdU32(subp + mp + 4); mp += 8;
-                                    size_t tAdv = (tLen + 3u) & ~3u; if (tLen > 1024 || mp + tAdv + 4 > ss) break;
-                                    std::string tp((const char*)(subp + mp), tLen); while (!tp.empty() && tp.back()=='\0') tp.pop_back();
-                                    mp += tAdv + 4; if (tType == 0 && firstTex.empty()) firstTex = tp;
-                                    if (tType == 1 && diffTex.empty()) diffTex = tp;
-                                }
-                                if (diffTex.empty()) diffTex = firstTex;
-                            }
-                            hasMat = true;
-                        }
-                    }
-                } else if (!std::memcmp(st, "GEOM", 4) && ss >= 40) { hasGeom = true; gOff = sp + 8; gSz = ss; }
-                sp += 8 + ss;
-            }
-            if (!hasGeom) continue;
-            const uint8_t* gp = pay + gOff;
-            uint32_t gv=rdU32(gp), pr=rdU32(gp+4), nV=rdU32(gp+16), nT=rdU32(gp+20), nI=rdU32(gp+24), nF=rdU32(gp+28), nB=rdU32(gp+32), bL=rdU32(gp+36);
-            size_t vO = 40 + ((bL + 3u) & ~3u), iO = vO + (size_t)nV*20, vnO = iO + (size_t)nI*2 + (size_t)nF*12;
-            if (gv != 201 || pr != 4 || nB != 0 || !nV || nI < 3 || vnO + (size_t)nV*12 > gSz) continue;
-            std::vector<float> verts((size_t)nV * 8);
-            for (uint32_t vi = 0; vi < nV; ++vi) {
-                const uint8_t *vp = gp + vO + (size_t)vi*20, *np = gp + vnO + (size_t)vi*12;
-                verts[vi*8]=rdF32(vp); verts[vi*8+1]=rdF32(vp+8); verts[vi*8+2]=-rdF32(vp+4);
-                verts[vi*8+3]=rdF32(np); verts[vi*8+4]=rdF32(np+8); verts[vi*8+5]=-rdF32(np+4);
-                verts[vi*8+6]=rdF32(vp+12); verts[vi*8+7]=rdF32(vp+16);
-            }
-            std::vector<uint16_t> idx(nI); std::memcpy(idx.data(), gp + iO, (size_t)nI*2);
-            std::string boneName;
-            if (bL > 0 && bL <= 256 && 40 + bL <= gSz) {
-                boneName.assign((const char*)(gp + 40), bL);
-                while (!boneName.empty() && boneName.back() == '\0') boneName.pop_back();
-                boneName = lowStr(boneName);
-            }
-            Mat4 partTz = worldTz;
-            if (!boneName.empty()) {
-                auto ib = boneMap.find(boneName);
-                if (ib != boneMap.end()) partTz = m4Mul(worldTz, ib->second);
-            }
-            MeshPart pt; pt.indexCount=(GLsizei)nI; pt.opacity=opacity; pt.glXf=tzToGl(partTz);
-            if (isBogey && !boneName.empty() &&
-                (boneName.find("roda") != std::string::npos || boneName.find("wheel") != std::string::npos || boneName.find("axle") != std::string::npos)) {
-                pt.isWheel = true;
-                pt.wheelRadius = (animDist > 0.2f) ? (animDist / 6.2831853f) : 0.47f;
-                pt.wheelDir = wheelDir;
-            }
-            pt.baseCol[0]=bc[0]; pt.baseCol[1]=bc[1]; pt.baseCol[2]=bc[2];
-            if (hasMat && !diffTex.empty()) {
-                TexInfo ti = loadTrainzTex(diffTex, imDir, byB, byR, texCache);
-                if (ti.ok) { pt.texId=ti.id; pt.hasTex=true; pt.alphaMode = (opacity<0.96f || ti.alphaHint==2) ? 2 : (ti.hasAlpha && ti.alphaHint==1 ? 1 : 0); }
-            } else if (opacity < 0.96f) pt.alphaMode = 2;
-            glGenVertexArrays(1,&pt.vao); glGenBuffers(1,&pt.vbo); glGenBuffers(1,&pt.ibo);
-            glBindVertexArray(pt.vao); glBindBuffer(GL_ARRAY_BUFFER,pt.vbo);
-            glBufferData(GL_ARRAY_BUFFER, verts.size()*sizeof(float), verts.data(), GL_STATIC_DRAW);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,pt.ibo); glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size()*sizeof(uint16_t), idx.data(), GL_STATIC_DRAW);
-            glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,32,(void*)0);
-            glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,32,(void*)12);
-            glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,32,(void*)24);
-            glBindVertexArray(0); g_cur.parts.push_back(pt); fileTris += (int)nT;
+        if ((uint64_t)pos + 8ULL + (uint64_t)sz > (uint64_t)b.size()) break;
+        const uint8_t* pay = b.data() + pos + 8; pos += 8 + (size_t)sz;
+        if (!std::memcmp(tag, "INFO", 4) && sz >= 68) {
+            float z0 = rdF32(pay + 52), z1 = rdF32(pay + 64);
+            if (std::isfinite(z0) && std::isfinite(z1)) { minZ = z0; maxZ = z1; hasInfo = true; }
+        } else if (!std::memcmp(tag, "SKEL", 4)) {
+            parseSkel(pay, sz, boneMap);
+        } else if (!std::memcmp(tag, "ATCH", 4)) {
+            if (attOut) parseAtch(pay, sz, *attOut);
+            if (attGlob) parseAtch(pay, sz, *attGlob);
         }
     }
-    if (skipTinyFlat && hasInfo && (maxZ - minZ) < 0.05f && fileTris <= 12) {
-        for (size_t i = startPart; i < g_cur.parts.size(); ++i) { glDeleteVertexArrays(1,&g_cur.parts[i].vao); glDeleteBuffers(1,&g_cur.parts[i].vbo); glDeleteBuffers(1,&g_cur.parts[i].ibo); }
+    if (isBogey) {
+        tzFileLog("BOGEY SKEL %s bones=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), (int)boneMap.size(), minZ, maxZ);
+        for (const auto& kv : boneMap)
+            if (kv.first.find("roda") != std::string::npos || kv.first.find("wheel") != std::string::npos || kv.first == "b.r.main")
+                tzFileLog("  BONE %s -> (%.3f, %.3f, %.3f)", kv.first.c_str(), kv.second.m[12], kv.second.m[13], kv.second.m[14]);
+    }
+
+    size_t startPart = g_cur.parts.size(); int fileTris = 0, skipGeom = 0;
+    for (size_t pos = 12; pos + 8 <= b.size();) {
+        const uint8_t* tag = b.data() + pos; uint32_t sz = rdU32(b.data() + pos + 4);
+        if ((uint64_t)pos + 8ULL + (uint64_t)sz > (uint64_t)b.size()) break;
+        const uint8_t* pay = b.data() + pos + 8; pos += 8 + (size_t)sz;
+        if (std::memcmp(tag, "CHNK", 4) != 0 || sz <= 16) continue;
+        std::string diffTex; float opacity = 1.0f, bc[3] = {0.8f, 0.8f, 0.82f};
+        bool hasMat = false, hasGeom = false; size_t gOff = 0, gSz = 0;
+        for (size_t sp = 8; sp + 8 <= sz;) {
+            const uint8_t* st = pay + sp; uint32_t ss = rdU32(pay + sp + 4);
+            if ((uint64_t)sp + 8ULL + (uint64_t)ss > (uint64_t)sz) break;
+            const uint8_t* subp = pay + sp + 8;
+            if (!std::memcmp(st, "MATL", 4) && ss >= 16) {
+                uint32_t mver = rdU32(subp), nlen = rdU32(subp + 4);
+                size_t adv = ((size_t)nlen + 3u) & ~3u;
+                if (mver == 103 && nlen <= 512 && (uint64_t)8 + (uint64_t)adv + 64ULL <= (uint64_t)ss) {
+                    size_t mp = 8 + adv; uint32_t nProps = rdU32(subp + mp); mp += 4;
+                    if (nProps == 0 && (uint64_t)mp + 60ULL <= (uint64_t)ss) {
+                        mp += 4;
+                        float op = rdF32(subp + mp); if (std::isfinite(op)) opacity = std::clamp(op, 0.0f, 1.0f);
+                        mp += 16;
+                        for (int c = 0; c < 3; ++c) {
+                            float cv = rdF32(subp + mp + c * 4);
+                            if (std::isfinite(cv)) bc[c] = std::clamp(cv, 0.0f, 1.0f);
+                        }
+                        mp += 40;
+                        if (mp + 4 <= ss) {
+                            uint32_t nTex = rdU32(subp + mp); mp += 4; std::string firstTex;
+                            if (nTex > 32) nTex = 32;
+                            for (uint32_t ti = 0; ti < nTex && mp + 8 <= ss; ++ti) {
+                                uint32_t tType = rdU32(subp + mp), tLen = rdU32(subp + mp + 4); mp += 8;
+                                size_t tAdv = ((size_t)tLen + 3u) & ~3u;
+                                if (tLen > 1024 || (uint64_t)mp + (uint64_t)tAdv + 4ULL > (uint64_t)ss) break;
+                                std::string tp((const char*)(subp + mp), tLen);
+                                while (!tp.empty() && tp.back() == '\0') tp.pop_back();
+                                mp += tAdv + 4;
+                                if (tType == 0 && firstTex.empty()) firstTex = tp;
+                                if (tType == 1 && diffTex.empty()) diffTex = tp;
+                            }
+                            if (diffTex.empty()) diffTex = firstTex;
+                        }
+                        hasMat = true;
+                    }
+                } else if (mver != 103) {
+                    tzFileLog("MATL mver=%u tidak didukung di %s", mver, baseName(path).c_str());
+                }
+            } else if (!std::memcmp(st, "GEOM", 4) && ss >= 40) {
+                hasGeom = true; gOff = sp + 8; gSz = ss;
+            }
+            sp += 8 + (size_t)ss;
+        }
+        if (!hasGeom) continue;
+        const uint8_t* gp = pay + gOff;
+        uint32_t gv=rdU32(gp), pr=rdU32(gp+4), nV=rdU32(gp+16), nT=rdU32(gp+20), nI=rdU32(gp+24), nF=rdU32(gp+28), nB=rdU32(gp+32), bL=rdU32(gp+36);
+        uint64_t vO = 40ULL + (((uint64_t)bL + 3ULL) & ~3ULL);
+        uint64_t iO = vO + (uint64_t)nV * 20ULL;
+        uint64_t vnO = iO + (uint64_t)nI * 2ULL + (uint64_t)nF * 12ULL;
+        if (gv != 201 || pr != 4 || nB != 0 || !nV || nV > 65535 || nI < 3 || nI > 600000 || bL > 512 || vnO + (uint64_t)nV * 12ULL > (uint64_t)gSz) {
+            skipGeom++;
+            if (skipGeom <= 3) tzFileLog("GEOM skip %s gv=%u pr=%u nB=%u nV=%u nI=%u", baseName(path).c_str(), gv, pr, nB, nV, nI);
+            continue;
+        }
+        std::vector<float> verts((size_t)nV * 8);
+        float wMinY = 1e9f, wMaxY = -1e9f;
+        for (uint32_t vi = 0; vi < nV; ++vi) {
+            const uint8_t *vp = gp + vO + (size_t)vi * 20, *np = gp + vnO + (size_t)vi * 12;
+            float vx=rdF32(vp), vy=rdF32(vp+4), vz=rdF32(vp+8);
+            float nx=rdF32(np), ny=rdF32(np+4), nz=rdF32(np+8);
+            float tu=rdF32(vp+12), tv=rdF32(vp+16);
+            if (!std::isfinite(vx)||!std::isfinite(vy)||!std::isfinite(vz)) { vx=vy=vz=0; }
+            if (!std::isfinite(nx)||!std::isfinite(ny)||!std::isfinite(nz)) { nx=0; ny=0; nz=1; }
+            if (!std::isfinite(tu)||!std::isfinite(tv)) { tu=tv=0; }
+            verts[vi*8]=vx; verts[vi*8+1]=vz; verts[vi*8+2]=-vy;
+            verts[vi*8+3]=nx; verts[vi*8+4]=nz; verts[vi*8+5]=-ny;
+            verts[vi*8+6]=tu; verts[vi*8+7]=tv;
+            if (vz < wMinY) wMinY = vz;
+            if (vz > wMaxY) wMaxY = vz;
+        }
+        uint32_t useI = (nI / 3u) * 3u;
+        std::vector<uint16_t> idx(useI);
+        std::memcpy(idx.data(), gp + iO, (size_t)useI * 2);
+        bool badIdx = false;
+        for (uint32_t ii = 0; ii < useI; ++ii) if (idx[ii] >= nV) { badIdx = true; break; }
+        if (badIdx) { skipGeom++; continue; }
+
+        std::string boneName;
+        if (bL > 0 && bL <= 256 && 40ULL + bL <= gSz) {
+            boneName.assign((const char*)(gp + 40), bL);
+            while (!boneName.empty() && boneName.back() == '\0') boneName.pop_back();
+            boneName = lowStr(boneName);
+        }
+        Mat4 partTz = worldTz;
+        if (!boneName.empty()) {
+            auto ib = boneMap.find(boneName);
+            if (ib != boneMap.end()) partTz = m4Mul(worldTz, ib->second);
+        }
+        MeshPart pt; pt.indexCount = (GLsizei)useI; pt.opacity = opacity; pt.glXf = tzToGl(partTz);
+        if (isBogey && !boneName.empty() &&
+            (boneName.find("roda") != std::string::npos || boneName.find("wheel") != std::string::npos || boneName.find("axle") != std::string::npos)) {
+            pt.isWheel = true;
+            float geoR = (wMaxY > wMinY + 0.1f) ? (wMaxY - wMinY) * 0.5f : 0.47f;
+            pt.wheelRadius = (animDist > 0.2f) ? (animDist / 6.2831853f) : geoR;
+            pt.wheelDir = wheelDir;
+        }
+        pt.baseCol[0]=bc[0]; pt.baseCol[1]=bc[1]; pt.baseCol[2]=bc[2];
+        if (hasMat && !diffTex.empty()) {
+            TexInfo ti = loadTrainzTex(diffTex, imDir, byB, byR, texCache);
+            if (ti.ok) {
+                pt.texId = ti.id; pt.hasTex = true;
+                pt.alphaMode = (opacity < 0.96f || ti.alphaHint == 2) ? 2 : (ti.hasAlpha && ti.alphaHint == 1 ? 1 : 0);
+            }
+        } else if (opacity < 0.96f) pt.alphaMode = 2;
+        glGenVertexArrays(1, &pt.vao); glGenBuffers(1, &pt.vbo); glGenBuffers(1, &pt.ibo);
+        glBindVertexArray(pt.vao); glBindBuffer(GL_ARRAY_BUFFER, pt.vbo);
+        glBufferData(GL_ARRAY_BUFFER, verts.size()*sizeof(float), verts.data(), GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pt.ibo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size()*sizeof(uint16_t), idx.data(), GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,32,(void*)0);
+        glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,32,(void*)12);
+        glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,32,(void*)24);
+        glBindVertexArray(0);
+        g_cur.parts.push_back(pt); fileTris += (int)nT;
+    }
+    if (skipTinyFlat && hasInfo && (maxZ - minZ) < 0.05f && fileTris <= 2) {
+        for (size_t i = startPart; i < g_cur.parts.size(); ++i) {
+            glDeleteVertexArrays(1,&g_cur.parts[i].vao);
+            glDeleteBuffers(1,&g_cur.parts[i].vbo);
+            glDeleteBuffers(1,&g_cur.parts[i].ibo);
+        }
         g_cur.parts.resize(startPart); return;
     }
-    if (isBogey && boneMap.empty() && hasInfo && minZ < -0.15f && minZ > -0.75f) for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].tyExtra += -minZ;
-    g_cur.tris += fileTris; TZLOG("IM loaded %s tris=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, minZ, maxZ);
+    if (isBogey && boneMap.empty() && hasInfo && minZ < -0.15f && minZ > -0.75f)
+        for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].tyExtra += -minZ;
+    g_cur.tris += fileTris;
+    TZLOG("IM loaded %s tris=%d bones=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, (int)boneMap.size(), minZ, maxZ);
 }
-struct CfgMesh { std::string key, mesh, att, attParent; bool autoCreate = false; float pos[3]={0,0,0}, ori[3]={0,0,0}; };
+struct CfgMesh { std::string key, mesh, meshAsset, att, attParent; bool autoCreate = false; float pos[3]={0,0,0}, ori[3]={0,0,0}; };
 struct CfgBog { int slot = 0; bool rev = false; std::string kuid; };
+static std::string stripTzLineComment(const std::string& in) {
+    bool inQ = false;
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '"') inQ = !inQ;
+        else if (!inQ && in[i] == '/' && i + 1 < in.size() && in[i+1] == '/') return in.substr(0, i);
+    }
+    return in;
+}
 void parseConfigMeta(const std::string& path, TrainzModInfo& m) {
     std::ifstream f(path); if (!f) return; std::string line; int depth = 0; bool first = true;
     while (std::getline(f, line)) {
         if (first && line.size()>=3 && (unsigned char)line[0]==0xEF && (unsigned char)line[1]==0xBB && (unsigned char)line[2]==0xBF) line.erase(0,3);
-        first = false; if (!line.empty() && line.back()=='\r') line.pop_back(); line = trimStr(line);
+        first = false; if (!line.empty() && line.back()=='\r') line.pop_back();
+        line = trimStr(stripTzLineComment(line));
         if (line.empty() || line[0]=='#' || line[0]==';') continue;
         if (line=="{") { depth++; continue; } if (line=="}") { depth = std::max(0, depth-1); continue; }
+        if (line.find('{') != std::string::npos && line.find('}') != std::string::npos) continue;
         bool oe = (line.back()=='{'); if (oe) { line.pop_back(); line = trimStr(line); }
         size_t sp = 0; while (sp < line.size() && (unsigned char)line[sp] > ' ') sp++;
-        std::string k = lowStr(line.substr(0, sp)), v = sp < line.size() ? trimStr(line.substr(sp)) : "";
-        if (depth == 0) { if (k=="username" && !v.empty()) m.name=unquote(v); else if (k=="kuid" && !v.empty()) m.kuid=normKuid(v); else if (k=="kind" && !v.empty()) m.kind=lowStr(unquote(v)); else if (k=="hornsound" && !v.empty()) m.hornKuid=normKuid(v); else if (k=="enginesound" && !v.empty()) m.engKuid=normKuid(v); }
+        std::string k = lowStr(unquote(line.substr(0, sp))), v = sp < line.size() ? trimStr(line.substr(sp)) : "";
+        if (depth == 0) {
+            if (k=="username" && !v.empty()) m.name=unquote(v);
+            else if (k=="kuid" && !v.empty()) m.kuid=normKuid(v);
+            else if (k=="kind" && !v.empty()) m.kind=lowStr(unquote(v));
+            else if (k=="hornsound" && !v.empty()) m.hornKuid=normKuid(v);
+            else if (k=="enginesound" && !v.empty()) m.engKuid=normKuid(v);
+            else if (k=="interior" && !v.empty()) m.interiorKuid=normKuid(v);
+        }
         if (k=="mesh" && m.meshFile.empty() && !v.empty() && endsWithCI(unquote(v), ".im")) m.meshFile = unquote(v);
         if (oe) depth++;
     }
@@ -399,39 +498,112 @@ void parseConfigFull(const std::string& path, std::vector<CfgMesh>& meshes, std:
         const char* q = raw.c_str();
         for (int i=0;i<3 && *q;++i) {
             while (*q==' '||*q=='\t'||*q==',') q++;
-            char* end=nullptr; out[i]=std::strtof(q,&end); if (end==q) break; q=end;
+            char* end=nullptr; float val=std::strtof(q,&end); if (end==q) break;
+            if (std::isfinite(val)) out[i]=val;
+            q=end;
         }
     };
     std::ifstream f(path); if (!f) return; std::string line, sec, prev; int depth=0, sDep=-1, eDep=-1;
     CfgMesh cm; CfgBog cb; bool first = true;
-    auto onOpen = [&](const std::string& tok) {
+    auto onOpen = [&](const std::string& tokRaw) {
+        std::string tok = lowStr(unquote(trimStr(tokRaw)));
         if (depth==0 && (tok=="mesh-table" || tok=="bogeys")) { sec = tok; sDep = depth; }
-        else if (!sec.empty() && depth==sDep+1) { eDep = depth; cm = CfgMesh{}; cm.key = tok; cb = CfgBog{}; if (sec=="bogeys") cb.slot = std::atoi(tok.c_str()); }
+        else if (!sec.empty() && depth==sDep+1) {
+            eDep = depth; cm = CfgMesh{}; cm.key = tok; cb = CfgBog{};
+            if (sec=="bogeys") cb.slot = std::atoi(tok.c_str());
+        }
         depth++;
+    };
+    auto onClose = [&]() {
+        depth = std::max(0, depth-1);
+        if (!sec.empty() && depth==eDep) {
+            if (sec=="mesh-table" && !cm.mesh.empty()) meshes.push_back(cm);
+            else if (sec=="bogeys" && !cb.kuid.empty()) bogeys.push_back(cb);
+            eDep = -1;
+        } else if (!sec.empty() && depth==sDep) { sec.clear(); sDep = -1; }
     };
     while (std::getline(f, line)) {
         if (first && line.size()>=3 && (unsigned char)line[0]==0xEF && (unsigned char)line[1]==0xBB && (unsigned char)line[2]==0xBF) line.erase(0,3);
-        first = false; if (!line.empty() && line.back()=='\r') line.pop_back(); line = trimStr(line);
+        first = false; if (!line.empty() && line.back()=='\r') line.pop_back();
+        line = trimStr(stripTzLineComment(line));
         if (line.empty() || line[0]=='#' || line[0]==';') continue;
-        if (line=="{") { onOpen(prev); continue; }
-        if (line=="}") {
-            depth = std::max(0, depth-1);
-            if (!sec.empty() && depth==eDep) { if (sec=="mesh-table" && !cm.mesh.empty()) meshes.push_back(cm); else if (sec=="bogeys" && !cb.kuid.empty()) bogeys.push_back(cb); eDep = -1; }
-            else if (!sec.empty() && depth==sDep) { sec.clear(); sDep = -1; }
-            continue;
+        if (line.find('{') != std::string::npos && line.find('}') != std::string::npos) {
+            size_t lb = line.find('{'), rb = line.rfind('}');
+            if (rb > lb) {
+                std::string hd = trimStr(line.substr(0, lb));
+                std::string mid = trimStr(line.substr(lb + 1, rb - lb - 1));
+                onOpen(hd.empty() ? prev : hd);
+                if (!mid.empty()) {
+                    size_t sp = 0; while (sp < mid.size() && (unsigned char)mid[sp] > ' ') sp++;
+                    std::string k = lowStr(unquote(mid.substr(0, sp))), v = sp < mid.size() ? unquote(mid.substr(sp)) : "";
+                    if (sec=="mesh-table" && depth==eDep+1) {
+                        if (k=="mesh") cm.mesh=v; else if (k=="mesh-asset") cm.meshAsset=normKuid(v);
+                        else if (k=="att") cm.att=lowStr(v); else if (k=="att-parent") cm.attParent=lowStr(v);
+                        else if (k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true");
+                    } else if (sec=="bogeys" && depth==eDep+1) {
+                        if (k=="bogey") cb.kuid=normKuid(v); else if (k=="reversed") cb.rev=(v=="1");
+                    }
+                }
+                onClose(); continue;
+            }
         }
-        if (line.back()=='{') { onOpen(lowStr(trimStr(line.substr(0, line.size()-1)))); continue; }
+        if (line=="{") { onOpen(prev); prev.clear(); continue; }
+        if (line=="}") { onClose(); continue; }
+        if (line.back()=='{') { onOpen(line.substr(0, line.size()-1)); prev.clear(); continue; }
         size_t sp = 0; while (sp < line.size() && (unsigned char)line[sp] > ' ') sp++;
-        std::string k = lowStr(line.substr(0, sp)), v = sp < line.size() ? unquote(line.substr(sp)) : "";
+        std::string k = lowStr(unquote(line.substr(0, sp))), v = sp < line.size() ? unquote(line.substr(sp)) : "";
         if (v.empty()) { prev = k; continue; }
+        prev.clear();
         if (sec=="mesh-table" && depth==eDep+1) {
-            if (k=="mesh") cm.mesh=v; else if (k=="att") cm.att=lowStr(v);
-            else if (k=="att-parent") cm.attParent=lowStr(v);
-            else if (k=="position") parseVec3(v, cm.pos);
-            else if (k=="orientation") parseVec3(v, cm.ori);
+            if (k=="mesh") cm.mesh=v; else if (k=="mesh-asset") cm.meshAsset=normKuid(v);
+            else if (k=="att") cm.att=lowStr(v); else if (k=="att-parent") cm.attParent=lowStr(v);
+            else if (k=="position") parseVec3(v, cm.pos); else if (k=="orientation") parseVec3(v, cm.ori);
             else if (k=="auto-create") cm.autoCreate=(v=="1"||lowStr(v)=="true");
-        } else if (sec=="bogeys" && depth==eDep+1) { if (k=="bogey") cb.kuid=normKuid(v); else if (k=="reversed") cb.rev=(v=="1"); }
+        } else if (sec=="bogeys" && depth==eDep+1) {
+            if (k=="bogey") cb.kuid=normKuid(v); else if (k=="reversed") cb.rev=(v=="1");
+        }
     }
+}
+void parseInteriorCams(const std::string& cfgPath, std::vector<CabCam>& outCams, int& outDef) {
+    outCams.clear(); outDef = 0;
+    std::ifstream f(cfgPath); if (!f) return;
+    std::string line, prev; int depth = 0, clDep = -1; bool first = true;
+    std::vector<std::pair<int, CabCam>> tmp;
+    while (std::getline(f, line)) {
+        if (first && line.size()>=3 && (unsigned char)line[0]==0xEF && (unsigned char)line[1]==0xBB && (unsigned char)line[2]==0xBF) line.erase(0,3);
+        first = false; if (!line.empty() && line.back()=='\r') line.pop_back();
+        line = trimStr(stripTzLineComment(line));
+        if (line.empty() || line[0]=='#' || line[0]==';') continue;
+        if (line=="{") { if (depth==0 && prev=="cameralist") clDep = 0; depth++; prev.clear(); continue; }
+        if (line=="}") { depth = std::max(0, depth-1); if (depth==clDep) clDep = -1; continue; }
+        if (line.back()=='{') {
+            std::string tok = lowStr(unquote(trimStr(line.substr(0, line.size()-1))));
+            if (depth==0 && tok=="cameralist") clDep = 0;
+            depth++; prev.clear(); continue;
+        }
+        size_t sp = 0; while (sp < line.size() && (unsigned char)line[sp] > ' ') sp++;
+        std::string k = lowStr(unquote(line.substr(0, sp))), v = sp < line.size() ? unquote(line.substr(sp)) : "";
+        if (v.empty()) { prev = k; continue; }
+        prev.clear();
+        if (depth==0 && k=="cameradefault") outDef = std::atoi(v.c_str());
+        else if (clDep==0 && depth==1 && k.rfind("camera", 0)==0) {
+            int idx = std::atoi(k.c_str() + 6);
+            float vals[5] = {0,0,0,0,0}; int got = 0; const char* q = v.c_str();
+            for (int i = 0; i < 5 && *q; ++i) {
+                while (*q==' '||*q=='\t'||*q==',') q++;
+                char* end = nullptr; float fv = std::strtof(q, &end);
+                if (end == q) break;
+                if (std::isfinite(fv)) vals[i] = fv;
+                q = end; got++;
+            }
+            if (got >= 3) {
+                CabCam cc; cc.pos[0]=vals[0]; cc.pos[1]=vals[1]; cc.pos[2]=vals[2];
+                cc.yaw=vals[3]; cc.pitch=vals[4]; tmp.push_back({idx, cc});
+            }
+        }
+    }
+    std::sort(tmp.begin(), tmp.end(), [](const auto& a, const auto& b){ return a.first < b.first; });
+    for (auto& kv : tmp) outCams.push_back(kv.second);
 }
 void freeLoaded() {
     for (auto& p : g_cur.parts) { if (p.vao) glDeleteVertexArrays(1,&p.vao); if (p.vbo) glDeleteBuffers(1,&p.vbo); if (p.ibo) glDeleteBuffers(1,&p.ibo); }
@@ -544,7 +716,22 @@ void ensureLoaded() {
         return m4Mul(m4Trans(cm.pos[0], cm.pos[1], cm.pos[2]),
                      m4Mul(m4RotZ(cm.ori[2]), m4Mul(m4RotX(cm.ori[0]), m4RotY(cm.ori[1]))));
     };
-    for (int pass = 0; pass < 6; ++pass) {
+    std::unordered_map<std::string, std::pair<std::unordered_map<std::string,std::string>, std::unordered_map<std::string,std::string>>> extDirs;
+    auto resolveMeshPath = [&](const CfgMesh& cm, const std::unordered_map<std::string,std::string>*& outB, const std::unordered_map<std::string,std::string>*& outR) -> std::string {
+        if (!cm.meshAsset.empty()) {
+            auto ik = g_kuidMap.find(cm.meshAsset);
+            if (ik != g_kuidMap.end()) {
+                auto& pair = extDirs[cm.meshAsset];
+                if (pair.first.empty()) indexDir(ik->second, "", pair.first, pair.second);
+                outB = &pair.first; outR = &pair.second;
+                return findFile(ik->second, cm.mesh, pair.first, pair.second);
+            }
+        }
+        outB = &byB; outR = &byR;
+        return findFile(m.dir, cm.mesh, byB, byR);
+    };
+    int meshSkipped = 0; bool strictMode = true;
+    for (int pass = 0; pass < 16; ++pass) {
         bool any = false;
         for (int i = 0; i < (int)meshes.size(); ++i) {
             if (done[i]) continue;
@@ -555,7 +742,11 @@ void ensureLoaded() {
             Mat4 parentXf = m4Id(); bool parentReady = true; int pIdx = -1;
             if (!cm.attParent.empty()) {
                 auto ip = keyIdx.find(cm.attParent);
-                if (ip != keyIdx.end()) { pIdx = ip->second; if (!done[pIdx]) parentReady = false; else parentXf = wMats[pIdx]; }
+                if (ip != keyIdx.end()) {
+                    pIdx = ip->second;
+                    if (!done[pIdx]) { if (strictMode) parentReady = false; }
+                    else parentXf = wMats[pIdx];
+                }
             }
             if (!parentReady) continue;
             Mat4 attXf = m4Id();
@@ -563,19 +754,33 @@ void ensureLoaded() {
                 bool found = false;
                 if (pIdx >= 0) {
                     auto ik = attsByKey.find(meshes[pIdx].key);
-                    if (ik != attsByKey.end()) { auto ia = ik->second.find(cm.att); if (ia != ik->second.end()) { attXf = ia->second.xf; found = true; } }
+                    if (ik != attsByKey.end()) {
+                        auto ia = ik->second.find(cm.att);
+                        if (ia != ik->second.end()) { attXf = ia->second.xf; found = true; }
+                    }
                 }
-                if (!found) { auto ia = atts.find(cm.att); if (ia != atts.end()) { attXf = ia->second.xf; found = true; } }
-                if (!found && cm.attParent.empty() && pass < 2) continue;
-                if (!found) { done[i] = 1; continue; }
+                if (!found) {
+                    auto ia = atts.find(cm.att);
+                    if (ia != atts.end()) { attXf = ia->second.xf; found = true; }
+                }
+                if (!found) {
+                    if (strictMode) continue;
+                    tzFileLog("ATT MISS key=%s mesh=%s att=%s par=%s", cm.key.c_str(), cm.mesh.c_str(), cm.att.c_str(), cm.attParent.c_str());
+                    meshSkipped++; done[i] = 1; continue;
+                }
             }
             Mat4 wXf = m4Mul(m4Mul(parentXf, attXf), locMat(cm));
             wMats[i] = wXf; done[i] = 1; any = true;
-            std::string fp = findFile(m.dir, cm.mesh, byB, byR);
-            bool isRoot = (cm.attParent.empty() && cm.att.empty()) || lm.find("sway") != std::string::npos || lm.find("invis") != std::string::npos;
-            if (!fp.empty()) loadImFile(fp, byB, byR, texC, wXf, false, &attsByKey[cm.key], &atts, isRoot);
+            const std::unordered_map<std::string,std::string> *useB = &byB, *useR = &byR;
+            std::string fp = resolveMeshPath(cm, useB, useR);
+            bool isRoot = (cm.attParent.empty() && cm.att.empty()) || lm.find("invis") != std::string::npos;
+            if (!fp.empty()) loadImFile(fp, *useB, *useR, texC, wXf, false, &attsByKey[cm.key], &atts, isRoot);
+            else { tzFileLog("MESH FILE MISS key=%s mesh=%s", cm.key.c_str(), cm.mesh.c_str()); meshSkipped++; }
         }
-        if (!any) break;
+        if (!any) {
+            if (strictMode) { strictMode = false; continue; }
+            break;
+        }
     }
     if (g_cur.parts.empty() && !m.meshFile.empty()) {
         std::string fp = findFile(m.dir, m.meshFile, byB, byR);
@@ -583,7 +788,7 @@ void ensureLoaded() {
     }
     int bogOk = 0;
     for (const auto& bg : bogeys) {
-        auto ik = g_kuidMap.find(bg.kuid); if (ik == g_kuidMap.end()) continue;
+        auto ik = g_kuidMap.find(bg.kuid); if (ik == g_kuidMap.end()) { tzFileLog("BOGEY KUID MISS slot=%d kuid=%s", bg.slot, bg.kuid.c_str()); continue; }
         std::unordered_map<std::string, std::string> bb, br; indexDir(ik->second, "", bb, br);
         std::vector<CfgMesh> bm; std::vector<CfgBog> bd;
         std::string bc = findFile(ik->second, "config.txt", bb, br);
@@ -593,7 +798,7 @@ void ensureLoaded() {
         if (bIm.empty()) for (const auto& x : bm) if (endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
         if (bIm.empty()) continue;
         Mat4 bXf = m4Trans(0, bg.slot == 0 ? 3.6f : -3.6f, 0);
-        auto ia = atts.find(bg.slot == 0 ? "a.bog0" : "a.bog1");
+        auto ia = atts.find("a.bog" + std::to_string(bg.slot));
         if (ia != atts.end()) bXf = ia->second.xf;
         if (bg.rev) bXf = m4Mul(bXf, m4RotZ(3.14159265f));
         float animDist = 0.0f;
@@ -612,19 +817,56 @@ void ensureLoaded() {
     }
     g_cur.ready = true; char buf[160];
     std::snprintf(buf, sizeof(buf), "%zu mesh | %dK tri | %zu tex | %d bogey%s", g_cur.parts.size(), g_cur.tris/1000, g_cur.textures.size(), bogOk, g_curHasHorn ? " | WAV" : "");
-    g_status = buf; TZLOG("Loaded '%s': %s", m.name.c_str(), buf); tzFileLog("LOAD done: %s", buf);
+    g_status = buf; TZLOG("Loaded '%s': %s", m.name.c_str(), buf); g_cur.flip180 = true;
+    auto ilf = atts.find("a.limfront");
+    if (ilf != atts.end()) {
+        if (ilf->second.xf.m[13] > 0.5f) g_cur.flip180 = false;
+        else if (ilf->second.xf.m[13] < -0.5f) g_cur.flip180 = true;
+    } else {
+        auto icb = atts.find("a.cabfront");
+        if (icb != atts.end() && icb->second.xf.m[13] > 0.5f) g_cur.flip180 = false;
+    }
+    g_cur.cabCams.clear(); g_cur.cabCamIdx = 0;
+    float cabTx = 0.0f, cabTy = g_cur.flip180 ? -5.0f : 5.0f, cabTz = 2.75f;
+    auto icf = atts.find("a.cabfront");
+    if (icf != atts.end()) { cabTx = icf->second.xf.m[12]; cabTy = icf->second.xf.m[13]; cabTz = icf->second.xf.m[14]; }
+    std::vector<CabCam> rawCams; int defCam = 0;
+    if (!m.interiorKuid.empty()) {
+        auto ii = g_kuidMap.find(m.interiorKuid);
+        if (ii != g_kuidMap.end()) {
+            std::unordered_map<std::string,std::string> ib, ir; indexDir(ii->second, "", ib, ir);
+            std::string icfg = findFile(ii->second, "config.txt", ib, ir);
+            if (!icfg.empty()) parseInteriorCams(icfg, rawCams, defCam);
+        } else { tzFileLog("INTERIOR KUID MISS %s", m.interiorKuid.c_str()); }
+    }
+    if (rawCams.empty()) { CabCam c0; rawCams.push_back(c0); }
+    float fwdSign = g_cur.flip180 ? -1.0f : 1.0f;
+    for (const auto& rc : rawCams) {
+        float tx = cabTx + rc.pos[0] * fwdSign;
+        float ty = cabTy + rc.pos[1] * fwdSign;
+        float tz = cabTz + rc.pos[2];
+        CabCam wc;
+        if (g_cur.flip180) { wc.pos[0] = -tx; wc.pos[1] = tz; wc.pos[2] = ty; }
+        else               { wc.pos[0] =  tx; wc.pos[1] = tz; wc.pos[2] = -ty; }
+        wc.yaw = rc.yaw; wc.pitch = rc.pitch;
+        g_cur.cabCams.push_back(wc);
+    }
+    if (defCam >= 0 && defCam < (int)g_cur.cabCams.size()) g_cur.cabCamIdx = defCam;
+    tzFileLog("ORIENT flip180=%d | CAMS=%d def=%d | attMiss=%d", g_cur.flip180?1:0, (int)g_cur.cabCams.size(), g_cur.cabCamIdx, meshSkipped);
+    tzFileLog("LOAD done: %s", buf);
 }
 void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
     Mat4 gxf = pt.glXf;
     if (pt.isWheel && pt.wheelRadius > 0.1f && std::fabs(tz) > 0.0001f) {
-        gxf = m4Mul(gxf, m4RotX((-tz) / pt.wheelRadius * pt.wheelDir));
+        float spinSign = g_cur.flip180 ? -1.0f : 1.0f;
+        gxf = m4Mul(gxf, m4RotX((tz * spinSign) / pt.wheelRadius * pt.wheelDir));
     }
     const float* g = gxf.m;
     std::memcpy(m, g, 64);
-    m[0] = -g[0]; m[2] = -g[2];
-    m[4] = -g[4]; m[6] = -g[6];
-    m[8] = -g[8]; m[10] = -g[10];
-    m[12] = -g[12]; m[14] = -g[14];
+    if (g_cur.flip180) {
+        m[0] = -g[0]; m[2] = -g[2]; m[4] = -g[4]; m[6] = -g[6];
+        m[8] = -g[8]; m[10] = -g[10]; m[12] = -g[12]; m[14] = -g[14];
+    }
     m[13] += pt.tyExtra + 0.38f + yOff; m[14] += tz;
 }
 void scanRoot(const char* rootDir) {
@@ -739,4 +981,19 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
     glBindVertexArray(0); glEnable(GL_CULL_FACE);
     if (uShM >= 0) { glActiveTexture(GL_TEXTURE0 + shUnit); glBindTexture(GL_TEXTURE_2D, (GLuint)shTex); }
     glActiveTexture(GL_TEXTURE0); glUseProgram(mainProg);
+}
+
+int trainzGetCabCamCount() { return g_cur.ready ? (int)g_cur.cabCams.size() : 0; }
+int trainzGetCabCamIdx() { return g_cur.cabCamIdx; }
+bool trainzCycleCabCam() {
+    if (!g_cur.ready || g_cur.cabCams.empty()) return false;
+    if (g_cur.cabCamIdx + 1 < (int)g_cur.cabCams.size()) { g_cur.cabCamIdx++; return true; }
+    g_cur.cabCamIdx = 0; return false;
+}
+bool trainzGetCabCam(float outPos3[3], float& outYaw, float& outPitch) {
+    if (!g_cur.ready || g_cur.cabCams.empty()) return false;
+    int idx = std::clamp(g_cur.cabCamIdx, 0, (int)g_cur.cabCams.size() - 1);
+    const CabCam& cc = g_cur.cabCams[idx];
+    outPos3[0] = cc.pos[0]; outPos3[1] = cc.pos[1] + 0.38f; outPos3[2] = cc.pos[2];
+    outYaw = cc.yaw; outPitch = cc.pitch; return true;
 }

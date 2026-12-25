@@ -535,8 +535,20 @@ void sceneRenderFrame(float dt) {
         target = {base.x - rgt.x * 2.6f, base.y, base.z - rgt.z * 2.6f};
         camPos = {eye.x - rgt.x * 2.6f, eye.y, eye.z - rgt.z * 2.6f};
     } else if (g_app.camMode == 1) {
-        camPos = {0.0f, 2.95f, tz - 8.65f};
-        target = {camPos.x + std::sin(g_app.cabYaw) * 40.0f, camPos.y + std::sin(g_app.cabPitch) * 40.0f, camPos.z - std::cos(g_app.cabYaw) * 40.0f};
+        float cp[3], cy = 0.0f, cpt = 0.0f;
+        if (g_app.selectedMod >= 0 && trainzGetCabCam(cp, cy, cpt)) {
+            camPos = {cp[0], cp[1], cp[2] + tz};
+            float yw = cy + g_app.cabYaw;
+            float pt = std::clamp(cpt + g_app.cabPitch, -1.25f, 1.25f);
+            target = {camPos.x + std::sin(yw) * std::cos(pt) * 40.0f,
+                      camPos.y + std::sin(pt) * 40.0f,
+                      camPos.z - std::cos(yw) * std::cos(pt) * 40.0f};
+        } else {
+            camPos = {0.0f, 2.95f, tz - 8.65f};
+            target = {camPos.x + std::sin(g_app.cabYaw) * 40.0f,
+                      camPos.y + std::sin(g_app.cabPitch) * 40.0f,
+                      camPos.z - 40.0f};
+        }
     } else if (g_app.camMode == 2) {
         target = {0.0f, 2.2f, tz}; camPos = {10.5f, 2.2f, tz - 22.0f};
     } else {

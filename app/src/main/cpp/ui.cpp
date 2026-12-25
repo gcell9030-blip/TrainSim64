@@ -151,7 +151,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  ·  v0.8.1", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  ·  v0.8.2", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[3] = {"RUTE", "RAILYARD", "OPTIONS"};
     const char* subs[3] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Anti-aliasing, shadow & FPS"};
@@ -327,8 +327,9 @@ void drawDriveHud(const Metrics& m) {
     uiText("MENU", mb.x + mb.w*0.5f, mb.y + mb.h*0.5f, 9.8f*u, 1, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
 
     const char* camNames[3] = {"ORBIT", "KAB", "CHASE"};
+    char camCabBuf[24]; std::snprintf(camCabBuf, sizeof(camCabBuf), "KAB %d/%d", trainzGetCabCamIdx()+1, std::max(1, trainzGetCabCamCount()));
     char topBuf[72], clkBuf[16];
-    std::snprintf(topBuf, sizeof(topBuf), "%s  ·  %s  ·  %.2f km", (g_app.selectedMod >= 0 ? trainzGetActiveName() : kTrains[g_app.selectedTrain].name), camNames[g_app.camMode], std::max(0.0f, g_app.distMeters) / 1000.0f);
+    std::snprintf(topBuf, sizeof(topBuf), "%s  ·  %s  ·  %.2f km", (g_app.selectedMod >= 0 ? trainzGetActiveName() : kTrains[g_app.selectedTrain].name), (g_app.camMode==1 && trainzGetCabCamCount()>0 ? camCabBuf : camNames[g_app.camMode]), std::max(0.0f, g_app.distMeters) / 1000.0f);
     Rect ob = {82*u, 8*u, 52*u, 24*u};
     uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.09f, 0.12f, 0.16f, 0.80f);
     uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.8f, 0.86f, 0.94f, 0.35f, 1.0f*u);
@@ -590,11 +591,11 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 else if (i == 1) { g_app.hornFlash = (g_app.selectedMod >= 0 ? 1.0f : 0.55f); if (g_app.cfg.soundOn) g_app.hornTrig = true; }
                 else if (i == 2) resetTrainState();
                 else if (i == 3) { g_app.leverVal[1] = 0; g_app.leverVal[3] = 4; }
-                else g_app.camMode = (g_app.camMode + 1) % 3;
+                else { if (g_app.camMode == 1 && g_app.selectedMod >= 0 && trainzCycleCabCam()) { g_app.cabYaw = 0; g_app.cabPitch = 0; } else { g_app.camMode = (g_app.camMode + 1) % 3; g_app.cabYaw = 0; g_app.cabPitch = 0; } }
                 return;
             }
             float tabL = m.rightEnd - 5*m.slotW;
-            if (y >= m.h - 22*u && x >= tabL && x <= m.rightEnd) { g_app.camMode = std::clamp((int)(((x - tabL)/(5*m.slotW))*3), 0, 2); return; }
+            if (y >= m.h - 22*u && x >= tabL && x <= m.rightEnd) { { int nc = std::clamp((int)(((x - tabL)/(5*m.slotW))*3), 0, 2); if (nc == 1 && g_app.camMode == 1 && g_app.selectedMod >= 0) { trainzCycleCabCam(); g_app.cabYaw = 0; g_app.cabPitch = 0; } else if (nc == 1) { g_app.cabYaw = 0; g_app.cabPitch = 0; } g_app.camMode = nc; } return; }
             if (y >= m.trackTop - 12*u && y <= m.trackBot + 12*u) for (int i = 0; i < 5; ++i)
                 if (std::abs(x - slotCx(m, i)) <= m.slotW*0.48f && g_leverPid[i] == -1) { g_leverPid[i] = pid; updateLever(m, i, y); return; }
         }
@@ -618,7 +619,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         } else if (i0 >= 0 && g_camPid1 == -1) {
             float dx = xs[i0] - g_camX0, dy = ys[i0] - g_camY0; g_camX0 = xs[i0]; g_camY0 = ys[i0];
             if (g_app.screen == SCR_RAILYARD) { g_app.ryYaw -= dx*0.006f; g_app.ryPitch = std::clamp(g_app.ryPitch + dy*0.004f, 0.04f, 1.15f); }
-            else if (g_app.camMode == 1) { g_app.cabYaw = std::clamp(g_app.cabYaw - dx*0.0035f, -0.7f, 0.7f); g_app.cabPitch = std::clamp(g_app.cabPitch - dy*0.003f, -0.35f, 0.35f); }
+            else if (g_app.camMode == 1) { g_app.cabYaw = std::clamp(g_app.cabYaw - dx*0.0035f, -3.14f, 3.14f); g_app.cabPitch = std::clamp(g_app.cabPitch - dy*0.003f, -0.35f, 0.35f); }
             else { g_app.yaw -= dx*0.006f; g_app.pitch = std::clamp(g_app.pitch + dy*0.005f, 0.06f, 1.35f); }
         }
         return;

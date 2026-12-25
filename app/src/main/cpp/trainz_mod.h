@@ -5,7 +5,7 @@
 #include <vector>
 
 struct TrainzModInfo {
-    std::string dir, name, kuid, kind, meshFile, imStatus, hornKuid, engKuid;
+    std::string dir, name, kuid, kind, meshFile, imStatus, hornKuid, engKuid, interiorKuid;
     int texTxtCount = 0, imgCount = 0;
 };
 
@@ -19,6 +19,10 @@ const char* trainzGetActiveName();
 bool trainzHasModHorn();
 void trainzSyncAudio(int notch0to8, bool driving, bool hornHeld, bool muted);
 void trainzRequestLoad(int traincarIdx);
+int trainzGetCabCamCount();
+int trainzGetCabCamIdx();
+bool trainzCycleCabCam();
+bool trainzGetCabCam(float outPos3[3], float& outYaw, float& outPitch);
 void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz);
 void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
     const float* sunDir3, const float* sunCol3, const float* fogCol3,
