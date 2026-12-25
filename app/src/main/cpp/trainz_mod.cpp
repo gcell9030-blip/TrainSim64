@@ -15,6 +15,7 @@ void trainzSetCamMode(int mode) { g_camMode = mode; }
 #include <fstream>
 #include <sys/stat.h>
 #include <unordered_map>
+#include <unordered_set>
 #define TZLOG(...) __android_log_print(ANDROID_LOG_INFO, "TrainSim64", __VA_ARGS__)
 #define TZERR(...) __android_log_print(ANDROID_LOG_ERROR, "TrainSim64", __VA_ARGS__)
 namespace {
@@ -53,6 +54,7 @@ struct MeshPart {
     Mat4 worldTz={{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}}, localBoneTz={{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}};
     float opacity = 1.0f, baseCol[3] = {0.75f, 0.75f, 0.78f}, tyExtra = 0.0f, wheelRadius = 0.47f, wheelDir = 1.0f;
     bool isWheel = false;
+    int lightGroup = 0; float lightZ = 0.0f;
     Mat4 glXf;
 };
 
@@ -60,7 +62,7 @@ struct CfgCorona { std::string kind, att, texKuid, texStr, defMesh; float size=0
 struct CfgSmoke { std::string att, texStr; float rate=6, velocity=2, minSize=0.25f, maxSize=1.6f, life=1.6f, col[4]={0.26f,0.26f,0.28f,0.42f}; };
 struct KinKey { float tx=0,ty=0,tz=0,qx=0,qy=0,qz=0,qw=1; };
 struct KinAnim { int numFrames=0,fps=30,mode=0; std::vector<std::string> bones; std::unordered_map<std::string,int> boneMap; std::vector<KinKey> keys; std::vector<Mat4> invBind; };
-struct CoronaInst { float pos[3]={0,0,0}, size=0.45f, col[3]={1,0.96f,0.85f}; bool isFront=true, directional=true, isSemboyan=false, hasTex=false; GLuint texId=0; };
+struct CoronaInst { float pos[3]={0,0,0}, size=0.45f, col[3]={1,0.96f,0.85f}; bool isFront=true, directional=true, isSemboyan=false, isRed=false, hasTex=false; GLuint texId=0; };
 struct SmokeEmit { float pos[3]={0,4.1f,-1.5f}, rate=6, velocity=2.2f, minSize=0.28f, maxSize=1.8f, life=1.6f, col[4]={0.25f,0.25f,0.27f,0.42f}, acc=0; GLuint texId=0; bool hasTex=false; };
 struct SmokePuff { float pos[3]={0,0,0}, vel[3]={0,0,0}, age=0, life=1.6f, s0=0.28f, s1=1.8f, col[4]={0.25f,0.25f,0.27f,0.42f}; GLuint texId=0; bool hasTex=false; };
 struct TzSimState { float dt=0.016f, simTime=0, speedMps=0, mrPsi=136, eqPsi=90, tpPsi=90, bcPsi=0; int rev=2, thr=0, dyn=0, trn=0, ind=0; bool headlightOn=true, hornOn=false, inDrive=false; };
@@ -73,6 +75,7 @@ static GLint uBmVP=-1, uBmOri=-1, uBmR=-1, uBmU=-1, uBmD=-1, uBmP=-1, uBmCol=-1,
 struct LoadedMod {
     std::vector<KinAnim> kins; std::vector<CoronaInst> coronas; std::vector<SmokeEmit> smokeEmitters; std::vector<SmokePuff> smokePuffs;
     bool flip180 = true;
+    float lightCol[3] = {1.0f, 0.94f, 0.59f};
     std::vector<CabCam> cabCams;
     int cabCamIdx = 0; int idx = -1, tris = 0; bool ready = false; std::vector<MeshPart> parts; std::vector<GLuint> textures; } g_cur;
 int g_wantIdx = -1;
@@ -89,7 +92,7 @@ static std::string g_consistSum = "Belum ada rangkaian";
 
 GLuint g_tzProg = 0;
 GLint uTzVP=-1, uTzMod=-1, uTzLS=-1, uTzTex=-1, uTzShMap=-1, uTzHasTex=-1, uTzAlphaMode=-1, uTzStudio=-1, uTzShMode=-1;
-GLint uTzOpacity=-1, uTzBaseCol=-1, uTzSunDir=-1, uTzSunCol=-1, uTzFogCol=-1, uTzFogD=-1, uTzCamPos=-1;
+GLint uTzOpacity=-1, uTzBaseCol=-1, uTzSunDir=-1, uTzSunCol=-1, uTzFogCol=-1, uTzFogD=-1, uTzCamPos=-1, uTzEmissive=-1;
 std::string lowStr(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
 std::string trimStr(const std::string& s) {
     size_t a = 0, b = s.size();
@@ -469,7 +472,7 @@ void loadImFile(const std::string& path,
     const std::unordered_map<std::string, std::string>& byB, const std::unordered_map<std::string, std::string>& byR,
     std::unordered_map<std::string, TexInfo>& texCache, const Mat4& worldTz, bool isBogey,
     std::unordered_map<std::string, AttPt>* attOut, std::unordered_map<std::string, AttPt>* attGlob,
-    bool skipTinyFlat, float animDist = 0.0f, float wheelDir = 1.0f, int kinIdx = -1) {
+    bool skipTinyFlat, float animDist = 0.0f, float wheelDir = 1.0f, int kinIdx = -1, int lightGroup = 0) {
     std::vector<uint8_t> b;
     if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) {
         tzFileLog("IM SKIP (bukan JIRF/IDXM valid): %s", baseName(path).c_str());
@@ -624,6 +627,8 @@ void loadImFile(const std::string& path,
         glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,32,(void*)12);
         glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,32,(void*)24);
         glBindVertexArray(0);
+        pt.lightGroup = lightGroup;
+        if (lightGroup != 0 && nV > 0) { double sx=0, sy=0, sz=0; for (uint32_t vi=0; vi<nV; ++vi) { sx+=verts[vi*8]; sy+=verts[vi*8+1]; sz+=verts[vi*8+2]; } float mx=(float)(sx/nV), my=(float)(sy/nV), mz=(float)(sz/nV); const float* gm=pt.glXf.m; pt.lightZ = gm[2]*mx + gm[6]*my + gm[10]*mz + gm[14]; }
         g_cur.parts.push_back(pt); fileTris += (int)nT;
     }
     if (skipTinyFlat && hasInfo && (maxZ - minZ) < 0.05f && fileTris <= 2) {
@@ -638,6 +643,81 @@ void loadImFile(const std::string& path,
     (void)isBogey;
     g_cur.tris += fileTris;
     TZLOG("IM loaded %s tris=%d bones=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, (int)boneMap.size(), minZ, maxZ);
+}
+
+static void scanImAtts(const std::string& path, std::unordered_map<std::string, AttPt>& out) {
+    std::vector<uint8_t> b;
+    if (!readAllBytes(path, b) || b.size() < 16 || std::memcmp(b.data(),"JIRF",4) || std::memcmp(b.data()+8,"IDXM",4)) return;
+    for (size_t pos = 12; pos + 8 <= b.size();) {
+        const uint8_t* tag = b.data() + pos; uint32_t sz = rdU32(b.data() + pos + 4);
+        if ((uint64_t)pos + 8ULL + (uint64_t)sz > (uint64_t)b.size()) break;
+        const uint8_t* pay = b.data() + pos + 8; pos += 8 + (size_t)sz;
+        if (!std::memcmp(tag, "ATCH", 4)) parseAtch(pay, sz, out);
+    }
+}
+static bool isBoundTok(const std::string& s, const char* tok, const char* okNext) {
+    size_t tlen = std::strlen(tok), p = 0;
+    while ((p = s.find(tok, p)) != std::string::npos) {
+        bool okL = (p == 0 || !std::isalnum((unsigned char)s[p - 1]));
+        size_t e = p + tlen;
+        bool okR = (e >= s.size() || !std::isalnum((unsigned char)s[e]) || (okNext && std::strchr(okNext, s[e]) != nullptr));
+        if (okL && okR) return true;
+        p++;
+    }
+    return false;
+}
+static bool hasExcludedLightName(const std::string& s) {
+    static const char* ex[] = {"shadow","invis","interior","dash","panel","gauge","jarum","needle",
+        "instrument","radio","switch","lever","lvl-","door","pintu","window","jendela","kaca",
+        "wind_","wiper","wip_","seat","kursi","sekop","nosekop","mu_box","tralis","bogie","wheel",
+        "roda","axle","coup","plate","platenum","logo","stiker","fan","kipas","sway","horn",
+        "klakson","driver","masinis","pass","mirror","spion","handrail","ladder","tangga",
+        "pipe","hose","chain","plow","cow","exhaust","smoke","asap","split","pant","bell",
+        "origin","limfront","limback",nullptr};
+    for (int i = 0; ex[i]; ++i) if (s.find(ex[i]) != std::string::npos) return true;
+    if (isBoundTok(s, "cab", "0123456789") || isBoundTok(s, "ac", "0123456789") ||
+        isBoundTok(s, "num", "0123456789") || isBoundTok(s, "int", "0123456789")) return true;
+    return false;
+}
+static int classifyLightMesh(const CfgMesh& cm) {
+    std::string s = lowStr(cm.key + " " + baseName(cm.mesh));
+    if (hasExcludedLightName(s)) return 0;
+    static const char* pos[] = {"flare","headlight","headlamp","lampu","lamp","light","ditch",
+        "beam","sorot","foglamp","foglight","kabut","corona","highbeam","lowbeam",nullptr};
+    bool hit = false;
+    for (int i = 0; pos[i]; ++i) if (s.find(pos[i]) != std::string::npos) { hit = true; break; }
+    if (!hit) hit = isBoundTok(s, "hl", "0123456789frsl") || isBoundTok(s, "lp", "0123456789frsl") ||
+                    isBoundTok(s, "cor", "0123456789fr");
+    if (!hit) return 0;
+    if (s.find("front") != std::string::npos || s.find("depan") != std::string::npos ||
+        s.find("flaref") != std::string::npos || s.find("hlf") != std::string::npos ||
+        s.find("lpf") != std::string::npos || isBoundTok(s, "ff", nullptr) ||
+        isBoundTok(s, "f", "0123456789") || isBoundTok(s, "sh", nullptr)) return 1;
+    if (s.find("rear") != std::string::npos || s.find("back") != std::string::npos ||
+        s.find("belakang") != std::string::npos || s.find("flarer") != std::string::npos ||
+        s.find("hlr") != std::string::npos || s.find("lpr") != std::string::npos ||
+        isBoundTok(s, "rr", nullptr) || isBoundTok(s, "r", "0123456789") || isBoundTok(s, "lh", nullptr)) return 2;
+    return 3;
+}
+static int classifyLightAtt(const std::string& rawName) {
+    std::string s = lowStr(rawName);
+    if (s.rfind("a.", 0) == 0) s = s.substr(2);
+    if (s.empty() || hasExcludedLightName(s)) return 0;
+    if (s.find("s21") != std::string::npos || s.find("taillight") != std::string::npos ||
+        s.find("tail_l") != std::string::npos || s.find("redlight") != std::string::npos ||
+        s.find("red_l") != std::string::npos || s.find("merah") != std::string::npos ||
+        s.find("sb_m") != std::string::npos || s.find("marker_r") != std::string::npos) return 3;
+    if (s.find("sb_") != std::string::npos || s.find("semboyan") != std::string::npos ||
+        s.find("s20") != std::string::npos || s.find("s23") != std::string::npos ||
+        s.find("hijau") != std::string::npos || s.find("green") != std::string::npos ||
+        s.find("marker") != std::string::npos || isBoundTok(s, "sb", "0123456789fr")) return 2;
+    static const char* pos[] = {"headlight","headlamp","lampu","lamp","light","lite","flare",
+        "ditch","foglamp","foglight","kabut","sorot","beam","corona","highbeam","lowbeam",nullptr};
+    for (int i = 0; pos[i]; ++i) if (s.find(pos[i]) != std::string::npos) return 1;
+    if (isBoundTok(s, "hl", "0123456789frsl") || isBoundTok(s, "lp", "0123456789frsl") ||
+        isBoundTok(s, "cor", "0123456789fr") || isBoundTok(s, "fl", "0123456789") ||
+        isBoundTok(s, "rl", "0123456789")) return 1;
+    return 0;
 }
 struct CfgMesh { std::string key,mesh,meshAsset,att,attParent,anim; bool autoCreate=false, hasAutoCreate=false; float pos[3]={0,0,0},ori[3]={0,0,0}; std::vector<CfgCorona> coronas; };
 struct CfgBog { int slot = 0; bool rev = false; std::string kuid; };
@@ -700,7 +780,7 @@ void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::v
         } else if(sec=="mesh-table"&&fxItem>=0&&depth==fxItem+1){
             if(k=="kind") cor.kind=lowStr(v); else if(k=="att") cor.att=lowStr(v);
             else if(k=="texture-kuid") cor.texKuid=normKuid(v);
-            else if(k=="texture") cor.texStr=v;
+            else if(k=="texture"||k=="corona") cor.texStr=v;
             else if(k=="default-mesh") cor.defMesh=normKuid(v);
             else if(k=="object-size"){ float z=cor.size; if(pv(v,&z,1)==1) cor.size=std::clamp(z,0.03f,2.0f); }
             else if(k=="directional") cor.directional=(v!="0"&&lowStr(v)!="false");
@@ -825,7 +905,7 @@ void main(){ vec4 wp=uModel*vec4(aPos,1.0); vWP=wp.xyz; vWN=mat3(uModel)*aNorm; 
 precision highp float;
 in vec3 vWP, vWN; in vec2 vUv; in vec4 vLP;
 uniform sampler2D uTex, uShadowMap;
-uniform int uHasTex, uAlphaMode, uStudioMode, uShadowMode;
+uniform int uHasTex, uAlphaMode, uStudioMode, uShadowMode, uEmissive;
 uniform float uOpacity, uFogD;
 uniform vec3 uBaseCol, uSunDir, uSunCol, uFogCol, uCamPos;
 out vec4 fragColor;
@@ -842,6 +922,7 @@ float calcSh(vec4 lp,vec3 n,vec3 l){
 }
 void main(){
     vec4 tc=(uHasTex==1)?texture(uTex,vUv):vec4(uBaseCol,1.0);
+    if(uEmissive==1){ float ea=(uAlphaMode==0)?(max(tc.r,max(tc.g,tc.b))*uOpacity):(tc.a*uOpacity); if(ea<0.02) discard; fragColor=vec4(tc.rgb*uBaseCol*1.35,clamp(ea,0.0,1.0)); return; }
     if(uAlphaMode==1&&tc.a<0.45) discard;
     float a=(uAlphaMode==2)?(tc.a*uOpacity):1.0;
     if(uAlphaMode==2&&a<0.02) discard;
@@ -871,6 +952,7 @@ void main(){
         uTzBaseCol=glGetUniformLocation(g_tzProg,"uBaseCol"); uTzSunDir=glGetUniformLocation(g_tzProg,"uSunDir");
         uTzSunCol=glGetUniformLocation(g_tzProg,"uSunCol"); uTzFogCol=glGetUniformLocation(g_tzProg,"uFogCol");
         uTzFogD=glGetUniformLocation(g_tzProg,"uFogD"); uTzCamPos=glGetUniformLocation(g_tzProg,"uCamPos");
+        uTzEmissive=glGetUniformLocation(g_tzProg,"uEmissive");
     }
     if (!g_fxProg) {
         static const char* fvs = R"(#version 300 es
@@ -1044,7 +1126,13 @@ void ensureLoaded() {
             for (int i = 0; i < (int)mt.size(); ++i) {
                 if (outDone[i]) continue;
                 const CfgMesh& cm = mt[i];
-                if (!shouldLoadMesh(cm, isSubAsset && !anyExplicitAuto)) { outDone[i] = 1; continue; }
+                int lGrp = (!isBogey && !isSubAsset && cm.hasAutoCreate && !cm.autoCreate) ? classifyLightMesh(cm) : 0;
+                bool wantMesh = shouldLoadMesh(cm, isSubAsset && !anyExplicitAuto) || (lGrp != 0);
+                if (!wantMesh) {
+                    bool hasCor = false;
+                    for (const auto& _c : cm.coronas) if (_c.kind == "corona") { hasCor = true; break; }
+                    if (!hasCor) { outDone[i] = 1; continue; }
+                }
 
                 Mat4 parentXf = rootXf;
                 bool parentReady = true;
@@ -1107,7 +1195,21 @@ void ensureLoaded() {
                     fp = findFile(assetDir, cm.mesh, aByB, aByR);
                 }
                 std::string lm = lowStr(cm.mesh);
-                bool isRoot = !isBogey && !isSubAsset && ((cm.attParent.empty() && cm.att.empty()) || lm.find("invis") != std::string::npos);
+                if (!wantMesh) {
+                    if (!fp.empty()) {
+                        std::unordered_map<std::string, AttPt> curAtts;
+                        scanImAtts(fp, curAtts);
+                        for (const auto& akv : curAtts) {
+                            outAttsByKey[cm.key][akv.first] = akv.second;
+                            if (outWorldAtts.find(akv.first) == outWorldAtts.end())
+                                outWorldAtts[akv.first] = m4Mul(wXf, akv.second.xf);
+                            if (outOwner && outOwner->find(akv.first) == outOwner->end())
+                                (*outOwner)[akv.first] = i;
+                        }
+                    }
+                    continue;
+                }
+                bool isRoot = !isBogey && !isSubAsset && lGrp == 0 && ((cm.attParent.empty() && cm.att.empty()) || lm.find("invis") != std::string::npos);
                 int kIdx = -1;
                 if (!isBogey && !cm.anim.empty() && endsWithCI(cm.anim, ".kin")) {
                     std::string kfp = findFile(cm.meshAsset.empty() ? assetDir : dirName(fp), cm.anim, *useB, *useR);
@@ -1116,7 +1218,7 @@ void ensureLoaded() {
                 }
                 if (!fp.empty()) {
                     std::unordered_map<std::string, AttPt> curAtts;
-                    loadImFile(fp, *useB, *useR, texC, wXf, isBogey, &curAtts, &outLocalAtts, isRoot, animDist, wheelDir, kIdx);
+                    loadImFile(fp, *useB, *useR, texC, wXf, isBogey, &curAtts, &outLocalAtts, isRoot, animDist, wheelDir, kIdx, lGrp);
                     for (const auto& akv : curAtts) {
                         outAttsByKey[cm.key][akv.first] = akv.second;
                         if (outWorldAtts.find(akv.first) == outWorldAtts.end())
@@ -1245,6 +1347,12 @@ void ensureLoaded() {
         auto icb = atts.find("a.cabfront");
         if (icb != atts.end() && icb->second.xf.m[13] > 0.5f) g_cur.flip180 = false;
     }
+    for (auto& pt : g_cur.parts) {
+        if (pt.lightGroup == 0) continue;
+        float fz = g_cur.flip180 ? -pt.lightZ : pt.lightZ;
+        if (std::fabs(fz) > 0.5f) pt.lightGroup = (fz < 0.0f) ? 1 : 2;
+        tzFileLog("LMESH grp=%d z=%.2f bone=%s", pt.lightGroup, fz, pt.boneName.c_str());
+    }
     g_cur.cabCams.clear(); g_cur.cabCamIdx = 0;
     float cabTx = 0.0f, cabTy = g_cur.flip180 ? -5.0f : 5.0f, cabTz = 2.75f;
     auto icf = atts.find("a.cabfront");
@@ -1283,6 +1391,32 @@ void ensureLoaded() {
         return r;
     };
     g_cur.coronas.clear(); g_cur.smokeEmitters.clear(); g_cur.smokePuffs.clear();
+    g_cur.lightCol[0] = 1.0f; g_cur.lightCol[1] = 0.94f; g_cur.lightCol[2] = 0.59f;
+    bool cfgHasLight = true;
+    if (!cfg.empty()) {
+        std::ifstream lf(cfg); std::string ln; int ld = 0;
+        while (std::getline(lf, ln)) {
+            ln = trimStr(stripTzLineComment(ln));
+            if (ln.empty()) continue;
+            if (ln == "{") { ld++; continue; } if (ln == "}") { ld = std::max(0, ld - 1); continue; }
+            if (ln.back() == '{') { ld++; continue; }
+            if (ld != 0) continue;
+            size_t sp = 0; while (sp < ln.size() && (unsigned char)ln[sp] > ' ') sp++;
+            std::string k = lowStr(unquote(ln.substr(0, sp))), v = sp < ln.size() ? unquote(ln.substr(sp)) : "";
+            if (k == "light" && !v.empty()) cfgHasLight = (v != "0" && lowStr(v) != "false");
+            else if (k == "light_color" && !v.empty()) {
+                int rr = 255, gg = 240, bb = 150;
+                if (std::sscanf(v.c_str(), "%d,%d,%d", &rr, &gg, &bb) == 3 ||
+                    std::sscanf(v.c_str(), "%d %d %d", &rr, &gg, &bb) == 3) {
+                    g_cur.lightCol[0] = std::clamp(rr / 255.0f, 0.0f, 1.0f);
+                    g_cur.lightCol[1] = std::clamp(gg / 255.0f, 0.0f, 1.0f);
+                    g_cur.lightCol[2] = std::clamp(bb / 255.0f, 0.0f, 1.0f);
+                }
+            }
+        }
+    }
+    tzFileLog("LIGHT_CFG has=%d rgb=%.2f,%.2f,%.2f", cfgHasLight ? 1 : 0, g_cur.lightCol[0], g_cur.lightCol[1], g_cur.lightCol[2]);
+    std::unordered_set<std::string> usedCorAtts;
     for (int i = 0; i < (int)meshes.size(); ++i) {
         const CfgMesh& cm = meshes[i];
         for (const auto& cor : cm.coronas) {
@@ -1328,6 +1462,44 @@ void ensureLoaded() {
                 ci.col[0] = 1.0f; ci.col[1] = 0.96f; ci.col[2] = 0.84f;
             }
             if (ci.isSemboyan) { ci.col[0] = 0.25f; ci.col[1] = 1.0f; ci.col[2] = 0.45f; }
+            usedCorAtts.insert(cor.att);
+            g_cur.coronas.push_back(ci);
+        }
+    }
+    if (m.isLoco && cfgHasLight) {
+        for (const auto& kv : worldAtts) {
+            if (usedCorAtts.count(kv.first)) continue;
+            int at = classifyLightAtt(kv.first);
+            if (at == 0) continue;
+            Mat4 gl = tzToGl(kv.second);
+            float px = g_cur.flip180 ? -gl.m[12] : gl.m[12];
+            float py = gl.m[13];
+            float pz = g_cur.flip180 ? -gl.m[14] : gl.m[14];
+            if (std::fabs(px) > 2.2f || py < 0.35f || py > 4.6f || std::fabs(pz) < 1.2f) continue;
+            bool dup = false;
+            for (const auto& ex : g_cur.coronas) {
+                float dx = ex.pos[0] - px, dy = ex.pos[1] - py, dz = ex.pos[2] - pz;
+                if (dx*dx + dy*dy + dz*dz < 0.01f) { dup = true; break; }
+            }
+            if (dup) continue;
+            CoronaInst ci;
+            ci.pos[0] = px; ci.pos[1] = py; ci.pos[2] = pz;
+            ci.isFront = (pz < 0.0f);
+            ci.isSemboyan = (at == 2);
+            ci.isRed = (at == 3);
+            ci.directional = true;
+            ci.hasTex = false;
+            if (at == 1) {
+                ci.col[0] = g_cur.lightCol[0]; ci.col[1] = g_cur.lightCol[1]; ci.col[2] = g_cur.lightCol[2];
+                ci.size = (py > 2.2f) ? 0.38f : 0.28f;
+            } else if (at == 2) {
+                ci.col[0] = 0.25f; ci.col[1] = 1.0f; ci.col[2] = 0.45f;
+                ci.size = 0.18f;
+            } else {
+                ci.col[0] = 1.0f; ci.col[1] = 0.18f; ci.col[2] = 0.14f;
+                ci.size = 0.24f;
+            }
+            tzFileLog("AUTO_L att=%s t=%d pos=%.2f,%.2f,%.2f", kv.first.c_str(), at, px, py, pz);
             g_cur.coronas.push_back(ci);
         }
     }
@@ -1344,7 +1516,7 @@ void ensureLoaded() {
         }
         if(!added){ SmokeEmit em; em.pos[0]=0;em.pos[1]=4.15f;em.pos[2]=-1.8f; if(stx.ok){em.texId=stx.id;em.hasTex=true;} g_cur.smokeEmitters.push_back(em); }
     }
-    tzFileLog("FX v0.9.3a | kins=%d | coronas=%d | smokeEmit=%d",(int)g_cur.kins.size(),(int)g_cur.coronas.size(),(int)g_cur.smokeEmitters.size());
+    tzFileLog("FX v0.9.3b | kins=%d | coronas=%d | smokeEmit=%d",(int)g_cur.kins.size(),(int)g_cur.coronas.size(),(int)g_cur.smokeEmitters.size());
     for(size_t ci=0;ci<g_cur.coronas.size()&&ci<12;++ci){ const auto& cr=g_cur.coronas[ci]; tzFileLog("COR#%d pos=%.2f,%.2f,%.2f sz=%.2f f=%d sb=%d tx=%d",(int)ci,cr.pos[0],cr.pos[1],cr.pos[2],cr.size,cr.isFront?1:0,cr.isSemboyan?1:0,cr.hasTex?1:0); }
     g_hasEngSpec=false; float mKg=84000.0f, eMax=0.0f, eAcc=0.0f, eDec=0.0f, eDrg=0.0011f;
     auto rdKeyVal=[](const std::string& p,const char* want,float& out)->bool{
@@ -1420,7 +1592,7 @@ void scanRoot(const char* rootDir) {
 void trainzSetJni(JNIEnv* env, jclass cls) {
     g_env = env;
     g_tzProg = 0; uTzVP=uTzMod=uTzLS=uTzTex=uTzShMap=uTzHasTex=uTzAlphaMode=uTzStudio=uTzShMode=-1;
-    uTzOpacity=uTzBaseCol=uTzSunDir=uTzSunCol=uTzFogCol=uTzFogD=uTzCamPos=-1;
+    uTzOpacity=uTzBaseCol=uTzSunDir=uTzSunCol=uTzFogCol=uTzFogD=uTzCamPos=uTzEmissive=-1;
     g_cur = LoadedMod{}; g_status = "Memuat ulang mod...";
     TZLOG("GL context recreated -> reset shader & mod handles");
     if (!g_audCls) {
@@ -1592,7 +1764,7 @@ static void trainzDrawShadowOne(GLint uShLS, GLint uShModel, const float* ls16, 
     (void)uShLS; (void)ls16; ensureLoaded(); if (!g_cur.ready || uShModel < 0) return;
     glDisable(GL_CULL_FACE);
     for (const auto& pt : g_cur.parts) {
-        if (pt.alphaMode == 2) continue;
+        if (pt.alphaMode == 2 || pt.lightGroup != 0) continue;
         float mod[16]; buildModel(mod, pt, yOff, tz);
         glUniformMatrix4fv(uShModel, 1, GL_FALSE, mod);
         glBindVertexArray(pt.vao); glDrawElements(GL_TRIANGLES, pt.indexCount, GL_UNSIGNED_SHORT, nullptr);
@@ -1629,11 +1801,11 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
     glUniform1f(uTzFogD, fogD); glUniform1i(uTzShMode, shadowMode);
     glUniform1i(uTzStudio, studio ? 1 : 0); glUniform1i(uTzTex, 0); glUniform1i(uTzShMap, 1);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, (GLuint)shTex);
-    glActiveTexture(GL_TEXTURE0); glDisable(GL_CULL_FACE);
+    glActiveTexture(GL_TEXTURE0); glDisable(GL_CULL_FACE); glUniform1i(uTzEmissive, 0);
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE); }
         for (const auto& pt : g_cur.parts) {
-            if ((pass == 0 && pt.alphaMode == 2) || (pass == 1 && pt.alphaMode != 2)) continue;
+            if (pt.lightGroup != 0 || (pass == 0 && pt.alphaMode == 2) || (pass == 1 && pt.alphaMode != 2)) continue;
             float mod[16]; buildModel(mod, pt, yOff, tz);
             glUniformMatrix4fv(uTzMod, 1, GL_FALSE, mod); glUniform1i(uTzHasTex, pt.hasTex ? 1 : 0);
             glUniform1i(uTzAlphaMode, pt.alphaMode); glUniform1f(uTzOpacity, pt.opacity); glUniform3fv(uTzBaseCol, 1, pt.baseCol);
@@ -1662,6 +1834,42 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
             pf.pos[0]+=pf.vel[0]*fxDt; pf.pos[1]+=pf.vel[1]*fxDt; pf.pos[2]+=pf.vel[2]*fxDt; pf.vel[1]*=(1.0f-fxDt*0.45f); ++i;
         }
     }
+    if (g_sim.headlightOn && g_tzProg) {
+        bool hlFwdM = (g_sim.rev != 0);
+        bool anyLM = false;
+        for (const auto& pt : g_cur.parts) {
+            if (pt.lightGroup == 0) continue;
+            bool vis = (pt.lightGroup == 3) || (pt.lightGroup == 1 && (hlFwdM || studio)) || (pt.lightGroup == 2 && !hlFwdM && !studio);
+            if (!vis) continue;
+            if (!anyLM) {
+                glUseProgram(g_tzProg);
+                glUniformMatrix4fv(uTzVP, 1, GL_FALSE, vp16);
+                glUniform1i(uTzStudio, studio ? 1 : 0);
+                glUniform1i(uTzEmissive, 1);
+                glUniform1i(uTzTex, 0);
+                glActiveTexture(GL_TEXTURE0);
+                glDisable(GL_CULL_FACE);
+                glDepthMask(GL_FALSE);
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+                anyLM = true;
+            }
+            float mod[16]; buildModel(mod, pt, yOff, tz);
+            glUniformMatrix4fv(uTzMod, 1, GL_FALSE, mod);
+            glUniform1i(uTzHasTex, pt.hasTex ? 1 : 0);
+            glUniform1i(uTzAlphaMode, pt.alphaMode);
+            glUniform1f(uTzOpacity, pt.opacity);
+            glUniform3fv(uTzBaseCol, 1, pt.baseCol);
+            glBindTexture(GL_TEXTURE_2D, pt.hasTex ? pt.texId : 0);
+            glBindVertexArray(pt.vao);
+            glDrawElements(GL_TRIANGLES, pt.indexCount, GL_UNSIGNED_SHORT, nullptr);
+        }
+        if (anyLM) {
+            glUniform1i(uTzEmissive, 0);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
+    }
     if(g_fxProg&&((!studio&&!g_cur.smokePuffs.empty())||g_sim.headlightOn)){
         auto vl=[](float x,float y,float z){ float l=std::sqrt(x*x+y*y+z*z); return l>1e-5f?l:1.0f; };
         float rl=vl(vp16[0],vp16[4],vp16[8]), ul=vl(vp16[1],vp16[5],vp16[9]);
@@ -1680,7 +1888,7 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
                 float dl=std::sqrt(d2); wp[0]+=dx/dl*0.06f; wp[1]+=dy/dl*0.04f; wp[2]+=dz/dl*0.06f;
                 float fdot=(dz*fzS)/dl; if(ci.directional && fdot<-0.45f) continue;
                 float angF=ci.directional?std::clamp((fdot+0.45f)/0.85f,0.30f,1.0f):1.0f;
-                float bo=angF*(ci.isSemboyan?0.85f:((ci.isFront&&g_sim.rev>=1)||(!ci.isFront&&g_sim.rev==0)||(studio&&ci.isFront)?1.0f:0.35f));
+                bool hlFwdC=(g_sim.rev!=0); float bo=angF*(ci.isSemboyan?0.85f:(ci.isRed?((ci.isFront!=hlFwdC)?0.90f:0.06f):(((ci.isFront&&hlFwdC)||(!ci.isFront&&!hlFwdC)||(studio&&ci.isFront))?1.0f:0.25f))); if(bo<0.10f) continue;
                 glUniform3fv(uFxPos,1,wp); glUniform1f(uFxSz,ci.size); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo);
                 glUniform1i(uFxHasTex,ci.hasTex?1:0); glBindTexture(GL_TEXTURE_2D,ci.hasTex?ci.texId:0); glDrawArrays(GL_TRIANGLES,0,6);
                 if(!ci.isSemboyan&&bo>0.4f){ glUniform1f(uFxSz,ci.size*1.75f); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo*0.18f); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0); glDrawArrays(GL_TRIANGLES,0,6); }
@@ -1690,13 +1898,13 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
             bool hlFwd=(g_sim.rev!=0); float dzF=hlFwd?-1.0f:1.0f;
             int nTop=0; float topS[4][3];
             for(const auto& ci:g_cur.coronas){
-                if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
+                if(!ci.isSemboyan&&!ci.isRed&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
                     topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz; nTop++;
                 }
             }
             if(nTop==0){
                 for(const auto& ci:g_cur.coronas){
-                    if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>0.5f&&nTop<4){
+                    if(!ci.isSemboyan&&!ci.isRed&&ci.isFront==hlFwd&&ci.pos[1]>0.5f&&nTop<4){
                         topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz; nTop++;
                     }
                 }
@@ -1711,9 +1919,9 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
                 glUniformMatrix4fv(uBmVP,1,GL_FALSE,vp16); glUniform3fv(uBmCam,1,cam);
                 glUniform3fv(uBmOri,1,ori); glUniform3fv(uBmR,1,bR); glUniform3fv(uBmU,1,bU); glUniform3fv(uBmD,1,bD);
                 glUniform4f(uBmP,0.18f,1.55f,19.0f,(1.55f-0.18f)/19.0f);
-                glUniform4f(uBmCol,1.0f,0.84f,0.52f,0.09f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
+                glUniform4f(uBmCol,g_cur.lightCol[0],g_cur.lightCol[1],g_cur.lightCol[2],0.09f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
                 glUniform4f(uBmP,0.30f,2.9f,25.0f,(2.9f-0.30f)/25.0f);
-                glUniform4f(uBmCol,1.0f,0.80f,0.46f,0.04f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
+                glUniform4f(uBmCol,g_cur.lightCol[0],g_cur.lightCol[1],g_cur.lightCol[2],0.04f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
             }
         }
         glDepthMask(GL_TRUE); glDisable(GL_BLEND);
@@ -1768,7 +1976,7 @@ bool trainzGetEngineSpec(float& maxMps,float& accelMps2,float& decelMps2,float& 
 }
 
 void trainzOnContextLost() {
-    g_tzProg = 0;
+    g_tzProg = 0; uTzEmissive = -1;
     g_fxProg = 0;
     g_fxVao = 0;
     g_fxVbo = 0;
