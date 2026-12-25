@@ -86,6 +86,27 @@ std::string trimStr(const std::string& s) {
 std::string unquote(std::string s) { s = trimStr(s); if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2); return trimStr(s); }
 bool endsWithCI(const std::string& s, const char* suf) { size_t n = std::strlen(suf); return s.size() >= n && lowStr(s.substr(s.size() - n)) == lowStr(suf); }
 std::string normKuid(const std::string& raw) { std::string out; for (char c : lowStr(raw)) if (c!='<' && c!='>' && c!=' ' && c!='\t' && c!='"') out.push_back(c); return out; }
+std::string kuidBase(const std::string& raw) {
+    std::string k = normKuid(raw);
+    if (k.rfind("kuid2:", 0) == 0) {
+        std::string r = k.substr(6); size_t c1 = r.find(':');
+        if (c1 == std::string::npos) return k;
+        size_t c2 = r.find(':', c1 + 1);
+        return "kuid:" + (c2 == std::string::npos ? r : r.substr(0, c2));
+    }
+    return k;
+}
+int kuidVer(const std::string& raw) {
+    std::string k = normKuid(raw);
+    if (k.rfind("kuid2:", 0) != 0) return 0;
+    size_t c = k.rfind(':');
+    return (c == std::string::npos) ? 0 : std::atoi(k.substr(c + 1).c_str());
+}
+std::unordered_map<std::string, std::string>::iterator findKuidIt(const std::string& raw) {
+    std::string k = normKuid(raw);
+    auto it = findKuidIt(k); if (it != g_kuidMap.end()) return it;
+    return findKuidIt(kuidBase(k));
+}
 std::string baseName(const std::string& p) { size_t a = p.find_last_of("/\\"); return a == std::string::npos ? p : p.substr(a + 1); }
 std::string dirName(const std::string& p) { size_t a = p.find_last_of("/\\"); return a == std::string::npos ? "" : p.substr(0, a); }
 std::string stripExtCI(const std::string& fn, const char* ext) { return endsWithCI(fn, ext) ? fn.substr(0, fn.size() - std::strlen(ext)) : fn; }
@@ -675,7 +696,7 @@ void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::v
         else if(sec=="mesh-table"&&depth==sDep+1){eDep=depth;fxDep=-1;fxItem=-1;cm=CfgMesh{};cm.key=t;}
         else if(sec=="mesh-table"&&eDep>=0&&depth==eDep+1&&t=="effects"){fxDep=depth;}
         else if(sec=="mesh-table"&&fxDep>=0&&depth==fxDep+1){fxItem=depth;cor=CfgCorona{};}
-        else if(sec=="bogeys"&&depth==sDep+1){eDep=depth;cb=CfgBog{};cb.slot=std::atoi(t.c_str());}
+        else if(sec=="bogeys"&&depth==sDep+1){eDep=depth;cb=CfgBog{};std::string lt=lowStr(t);cb.slot=(!lt.empty()&&lt[0]>='0'&&lt[0]<='9')?std::atoi(lt.c_str()):((lt.find("coup")!=std::string::npos)?((lt.find("rear")!=std::string::npos||lt.find("back")!=std::string::npos)?3:2):((lt.find("rear")!=std::string::npos||lt.find("back")!=std::string::npos)?1:((lt.find("front")!=std::string::npos)?0:-1)));}
         depth++;
     };
     auto cl=[&](){
@@ -831,7 +852,7 @@ out vec4 fragColor;
 void main(){
     float r=clamp(1.0-length(vUv-vec2(0.5))*2.0,0.0,1.0);
     if(uHasTex==1){ vec4 t=texture(uTex,vUv);
-        if(uAdditive==1){ float core=pow(r,3.0); float m=max(smoothstep(0.0,0.72,r)*((t.a>0.98)?max(t.r,max(t.g,t.b)):t.a),core*0.95); vec3 gc=mix(t.rgb*uColor.rgb,vec3(1.0,0.97,0.88),core*0.65); fragColor=vec4(gc*1.95,m*uColor.a); }
+        if(uAdditive==1){ float core=pow(r,3.0); float m=max(smoothstep(0.0,0.72,r)*((t.a>0.98)?max(t.r,max(t.g,t.b)):t.a),core*0.95); vec3 gc=mix(t.rgb*uColor.rgb,vec3(1.0,0.97,0.88),core*0.65); fragColor=vec4(gc*1.12,m*uColor.a); }
         else fragColor=vec4(t.rgb*uColor.rgb,t.a*uColor.a*smoothstep(0.0,0.25,r));
     } else fragColor=vec4(uColor.rgb*(uAdditive==1?1.35:1.0),(uAdditive==1?pow(r,2.3):smoothstep(0.0,0.85,r))*uColor.a);
     if(fragColor.a<0.01) discard;
@@ -874,7 +895,7 @@ void main(){
     float dF=pow(clamp(1.0-vT,0.0,1.0),1.55), nF=smoothstep(0.0,0.04,vT);
     vec3 c=mix(vec3(1.0,0.96,0.86),uCol.rgb,clamp(vT*2.0,0.0,1.0));
     float a=edge*dF*nF*uCol.a; if(a<0.004) discard;
-    fragColor=vec4(c*1.2,a);
+    fragColor=vec4(c*0.85,a);
 })";
         GLuint v=compileSh(GL_VERTEX_SHADER,bvs), f=compileSh(GL_FRAGMENT_SHADER,bfs);
         g_bmProg=glCreateProgram(); glAttachShader(g_bmProg,v); glAttachShader(g_bmProg,f); glLinkProgram(g_bmProg);
@@ -908,8 +929,8 @@ void ensureLoaded() {
     freeLoaded(); g_cur.idx = g_wantIdx;
     const TrainzModInfo& m = g_traincars[g_wantIdx];
     g_curName = m.name; g_curCarDir = m.dir;
-    auto ih = g_kuidMap.find(m.hornKuid); g_curHornDir = (ih != g_kuidMap.end()) ? ih->second : "";
-    auto ie = g_kuidMap.find(m.engKuid); g_curEngDir = (ie != g_kuidMap.end()) ? ie->second : "";
+    auto ih = findKuidIt(m.hornKuid); g_curHornDir = (ih != g_kuidMap.end()) ? ih->second : "";
+    auto ie = findKuidIt(m.engKuid); g_curEngDir = (ie != g_kuidMap.end()) ? ie->second : "";
     g_curHasHorn = false;
     if (!g_curHornDir.empty()) {
         std::unordered_map<std::string, std::string> hb, hr; indexDir(g_curHornDir, "", hb, hr);
@@ -932,7 +953,7 @@ void ensureLoaded() {
     std::unordered_map<std::string, std::pair<std::unordered_map<std::string,std::string>, std::unordered_map<std::string,std::string>>> extDirs;
     auto resolveMeshPath = [&](const CfgMesh& cm, const std::unordered_map<std::string,std::string>*& outB, const std::unordered_map<std::string,std::string>*& outR) -> std::string {
         if (!cm.meshAsset.empty()) {
-            auto ik = g_kuidMap.find(cm.meshAsset);
+            auto ik = findKuidIt(cm.meshAsset);
             if (ik != g_kuidMap.end()) {
                 auto& pair = extDirs[cm.meshAsset];
                 if (pair.first.empty()) indexDir(ik->second, "", pair.first, pair.second);
@@ -1006,8 +1027,9 @@ void ensureLoaded() {
         if (!fp.empty()) loadImFile(fp, byB, byR, texC, m4Id(), false, nullptr, &atts, false);
     }
     int bogOk = 0;
+    { std::string _ak; for(const auto& _kv:atts){ if(!_ak.empty()) _ak+=","; _ak+=_kv.first; } tzFileLog("ATTS(%zu): %s",atts.size(),_ak.c_str()); }
     for (const auto& bg : bogeys) {
-        auto ik = g_kuidMap.find(bg.kuid); if (ik == g_kuidMap.end()) { tzFileLog("BOGEY KUID MISS slot=%d kuid=%s", bg.slot, bg.kuid.c_str()); continue; }
+        auto ik = findKuidIt(bg.kuid); if (ik == g_kuidMap.end()) { tzFileLog("BOGEY KUID MISS slot=%d kuid=%s", bg.slot, bg.kuid.c_str()); continue; }
         std::unordered_map<std::string, std::string> bb, br; indexDir(ik->second, "", bb, br);
         std::vector<CfgMesh> bm; std::vector<CfgBog> bd;
         std::string bc = findFile(ik->second, "config.txt", bb, br);
@@ -1017,7 +1039,10 @@ void ensureLoaded() {
         if (bIm.empty()) for (const auto& x : bm) if (endsWithCI(x.mesh, ".im")) { bIm = findFile(ik->second, x.mesh, bb, br); break; }
         if (bIm.empty()) continue;
         Mat4 bXf = m4Trans(0, bg.slot == 0 ? 3.6f : -3.6f, 0);
-        auto ia = atts.find("a.bog" + std::to_string(bg.slot));
+        auto ia = atts.end();
+        static const char* bCands[4][4]={{"a.bog0","a.bog_front","a.bogie0",nullptr},{"a.bog1","a.bog_rear","a.bogie1",nullptr},{"a.bog2","a.coupler0","a.couple0","a.limfront"},{"a.bog3","a.coupler1","a.couple1","a.limback"}};
+        if(bg.slot>=0&&bg.slot<4) for(int ck=0;ck<4&&bCands[bg.slot][ck];++ck){ ia=atts.find(bCands[bg.slot][ck]); if(ia!=atts.end()) break; }
+        if(ia==atts.end()) ia=atts.find("a.bog"+std::to_string(bg.slot));
         if (ia != atts.end()) bXf = ia->second.xf;
         if (bg.rev) bXf = m4Mul(bXf, m4RotZ(3.14159265f));
         float animDist = 0.0f;
@@ -1051,7 +1076,7 @@ void ensureLoaded() {
     if (icf != atts.end()) { cabTx = icf->second.xf.m[12]; cabTy = icf->second.xf.m[13]; cabTz = icf->second.xf.m[14]; }
     std::vector<CabCam> rawCams; int defCam = 0;
     if (!m.interiorKuid.empty()) {
-        auto ii = g_kuidMap.find(m.interiorKuid);
+        auto ii = findKuidIt(m.interiorKuid);
         if (ii != g_kuidMap.end()) {
             std::unordered_map<std::string,std::string> ib, ir; indexDir(ii->second, "", ib, ir);
             std::string icfg = findFile(ii->second, "config.txt", ib, ir);
@@ -1072,7 +1097,7 @@ void ensureLoaded() {
     }
     if (defCam >= 0 && defCam < (int)g_cur.cabCams.size()) g_cur.cabCamIdx = defCam;
     auto loadKuidTex=[&](const std::string& ks,const char* hint,std::unordered_map<std::string,TexInfo>& tc)->TexInfo{
-        TexInfo r; auto ik=g_kuidMap.find(ks); if(ks.empty()||ik==g_kuidMap.end()) return r;
+        TexInfo r; auto ik=findKuidIt(ks); if(ks.empty()||ik==g_kuidMap.end()) return r;
         std::unordered_map<std::string,std::string> kb,kr; indexDir(ik->second,"",kb,kr);
         std::string kc=findFile(ik->second,"config.txt",kb,kr), tn;
         if(!kc.empty()){ std::ifstream kf(kc); std::string kl; while(std::getline(kf,kl)){ kl=trimStr(stripTzLineComment(kl));
@@ -1092,7 +1117,7 @@ void ensureLoaded() {
             Mat4 gl=tzToGl(m4Mul(done[i]?wMats[i]:m4Id(),aXf)); CoronaInst ci;
             ci.pos[0]=g_cur.flip180?-gl.m[12]:gl.m[12]; ci.pos[1]=gl.m[13]; ci.pos[2]=g_cur.flip180?-gl.m[14]:gl.m[14];
             ci.isFront=(ci.pos[2]<0.0f); ci.isSemboyan=(cor.att.find("sb_")!=std::string::npos);
-            ci.size=cor.size*(ci.isSemboyan?2.4f:1.95f); ci.directional=cor.directional;
+            ci.size=cor.size*(ci.isSemboyan?1.15f:0.78f); ci.directional=cor.directional;
             if(!cor.texKuid.empty()){ TexInfo ti=loadKuidTex(cor.texKuid,"corona",texC); if(ti.ok){ci.texId=ti.id;ci.hasTex=true;} ci.col[0]=1.0f;ci.col[1]=0.86f;ci.col[2]=0.45f; }
             else { ci.col[0]=1.0f;ci.col[1]=0.96f;ci.col[2]=0.84f; }
             if(ci.isSemboyan){ ci.col[0]=0.25f;ci.col[1]=1.0f;ci.col[2]=0.45f; }
@@ -1167,7 +1192,12 @@ void scanRoot(const char* rootDir) {
         std::string cfg = findFile(sub, "config.txt", byB, byR);
         TrainzModInfo info; info.dir = sub; info.name = e->d_name; info.imStatus = "no .im";
         if (!cfg.empty()) parseConfigMeta(cfg, info);
-        if (!info.kuid.empty()) g_kuidMap[info.kuid] = sub;
+        if (!info.kuid.empty()) {
+            g_kuidMap[info.kuid] = sub;
+            static std::unordered_map<std::string, int> g_kv;
+            std::string kb = kuidBase(info.kuid); int kv = kuidVer(info.kuid);
+            if (g_kuidMap.find(kb) == g_kuidMap.end() || kv >= g_kv[kb]) { g_kuidMap[kb] = sub; g_kv[kb] = kv; }
+        }
         if (info.meshFile.empty()) for (const auto& kv : byR) if (endsWithCI(kv.first, ".im")) { info.meshFile = kv.first; break; }
         if (!info.meshFile.empty()) info.imStatus = "JIRF";
         g_allAssets.push_back(info);
@@ -1307,7 +1337,7 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
                 float bo=angF*(ci.isSemboyan?0.85f:((ci.isFront&&g_sim.rev>=1)||(!ci.isFront&&g_sim.rev==0)||(studio&&ci.isFront)?1.0f:0.35f));
                 glUniform3fv(uFxPos,1,wp); glUniform1f(uFxSz,ci.size); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo);
                 glUniform1i(uFxHasTex,ci.hasTex?1:0); glBindTexture(GL_TEXTURE_2D,ci.hasTex?ci.texId:0); glDrawArrays(GL_TRIANGLES,0,6);
-                if(!ci.isSemboyan&&bo>0.4f){ glUniform1f(uFxSz,ci.size*2.6f); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo*0.38f); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0); glDrawArrays(GL_TRIANGLES,0,6); }
+                if(!ci.isSemboyan&&bo>0.4f){ glUniform1f(uFxSz,ci.size*1.75f); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo*0.18f); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0); glDrawArrays(GL_TRIANGLES,0,6); }
             }
         }
         if(g_sim.headlightOn){
@@ -1326,8 +1356,8 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
                     if(d2>0.4f&&(dz*dzF)/std::sqrt(d2)>-0.30f){
                         float dl=std::sqrt(d2), px[3]={topS[k][0]+dx/dl*0.20f,topS[k][1]+dy/dl*0.12f,topS[k][2]+dz/dl*0.22f};
                         glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUniform1i(uFxAdd,1); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0);
-                        glUniform3fv(uFxPos,1,px); glUniform1f(uFxSz,0.85f); glUniform4f(uFxCol,1.0f,0.92f,0.68f,0.95f); glDrawArrays(GL_TRIANGLES,0,6);
-                        glUniform1f(uFxSz,2.4f); glUniform4f(uFxCol,1.0f,0.84f,0.50f,0.36f); glDrawArrays(GL_TRIANGLES,0,6);
+                        glUniform3fv(uFxPos,1,px); glUniform1f(uFxSz,0.48f); glUniform4f(uFxCol,1.0f,0.92f,0.68f,0.85f); glDrawArrays(GL_TRIANGLES,0,6);
+                        glUniform1f(uFxSz,1.15f); glUniform4f(uFxCol,1.0f,0.84f,0.50f,0.16f); glDrawArrays(GL_TRIANGLES,0,6);
                     }
                 }
                 nTop=2;
@@ -1341,10 +1371,10 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
                 glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUseProgram(g_bmProg); glBindVertexArray(g_bmVao);
                 glUniformMatrix4fv(uBmVP,1,GL_FALSE,vp16); glUniform3fv(uBmCam,1,cam);
                 glUniform3fv(uBmOri,1,ori); glUniform3fv(uBmR,1,bR); glUniform3fv(uBmU,1,bU); glUniform3fv(uBmD,1,bD);
-                glUniform4f(uBmP,0.26f,3.2f,28.0f,(3.2f-0.26f)/28.0f);
-                glUniform4f(uBmCol,1.0f,0.86f,0.54f,0.34f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
-                glUniform4f(uBmP,0.44f,6.2f,36.0f,(6.2f-0.44f)/36.0f);
-                glUniform4f(uBmCol,1.0f,0.82f,0.48f,0.19f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
+                glUniform4f(uBmP,0.18f,1.55f,19.0f,(1.55f-0.18f)/19.0f);
+                glUniform4f(uBmCol,1.0f,0.84f,0.52f,0.09f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
+                glUniform4f(uBmP,0.30f,2.9f,25.0f,(2.9f-0.30f)/25.0f);
+                glUniform4f(uBmCol,1.0f,0.80f,0.46f,0.04f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
             }
         }
         glDepthMask(GL_TRUE); glDisable(GL_BLEND);
