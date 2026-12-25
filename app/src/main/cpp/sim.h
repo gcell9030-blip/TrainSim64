@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 #define LOG_TAG "TrainSim64"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 struct Vec3 { float x, y, z; };
@@ -32,6 +33,13 @@ Mat4 r{};
 r.m[0] = sx; r.m[5] = sy; r.m[10] = sz;
 r.m[12] = tx; r.m[13] = ty; r.m[14] = tz; r.m[15] = 1.0f;
 return r;
+}
+inline Mat4 matSegBox(float tx, float ty, float tz, float fx, float fz, float sx, float sy, float sz) {
+    Mat4 r{};
+    r.m[0] = fz * sx; r.m[2] = -fx * sx; r.m[5] = sy;
+    r.m[8] = fx * sz; r.m[10] = fz * sz;
+    r.m[12] = tx; r.m[13] = ty; r.m[14] = tz; r.m[15] = 1.0f;
+    return r;
 }
 inline Mat4 matWheelX(float tx, float ty, float tz, float widthX, float diam) {
 Mat4 r{};
@@ -80,19 +88,111 @@ enum SurveyorTool {
     SV_SCENERY = 3,
     SV_DELETE = 4
 };
+struct SvNode { int id = 0; float x = 0.0f, y = 0.0f, z = 0.0f; };
+struct SvSeg { int a = 0, b = 0; int style = 1; };
+struct SvUndoSnap { std::vector<SvNode> nodes; std::vector<SvSeg> segs; int nextId = 1, selNode = -1, selSeg = -1; };
 struct SurveyorState {
-    int tool = SV_SELECT;
-    float camX = 0.0f, camZ = 0.0f;
-    float yaw = 0.65f, pitch = 0.72f, dist = 68.0f;
-    float cursorX = 0.0f, cursorZ = 0.0f;
-    bool hasCursor = false;
-    bool camOrbit = false;
-    bool showGrid = true;
-    bool snapGrid = true;
-    bool dirty = false;
-    int selNode = -1, selSeg = -1;
-    char status[96] = "Mode Surveyor siap - Geser tanah / Tap cursor";
+    int tool = SV_SELECT, trackStyle = 1, drawerTab = 0, modPage = 0;
+    bool drawerOpen = false, hasCursor = false, camOrbit = false, showGrid = true, snapGrid = true, dirty = false, initialized = false;
+    float camX = 0.0f, camZ = 0.0f, yaw = 0.65f, pitch = 0.72f, dist = 68.0f, cursorX = 0.0f, cursorZ = 0.0f;
+    int nextId = 1, selNode = -1, selSeg = -1;
+    std::vector<SvNode> nodes; std::vector<SvSeg> segs; std::vector<SvUndoSnap> undoStack;
+    char status[96] = "Mode Surveyor siap - Tap REL untuk menyambung jalur";
 };
+inline void svEnsureStarter(SurveyorState& sv) {
+    if (sv.initialized) return;
+    sv.initialized = true;
+    sv.nodes = {{1, 0, 0, -60}, {2, 0, 0, 0}, {3, 0, 0, 60}};
+    sv.segs = {{1, 2, 1}, {2, 3, 1}}; sv.nextId = 4; sv.selNode = -1; sv.selSeg = -1; sv.dirty = false;
+}
+inline int svFindNodeIdx(const SurveyorState& sv, int id) {
+    for (size_t i = 0; i < sv.nodes.size(); ++i) if (sv.nodes[i].id == id) return (int)i;
+    return -1;
+}
+inline int svNodeDegree(const SurveyorState& sv, int id) {
+    int d = 0; for (const auto& s : sv.segs) if (s.a == id || s.b == id) ++d; return d;
+}
+inline int svCountJunctions(const SurveyorState& sv) {
+    int j = 0; for (const auto& n : sv.nodes) if (svNodeDegree(sv, n.id) >= 3) ++j; return j;
+}
+inline bool svSegExists(const SurveyorState& sv, int a, int b) {
+    for (const auto& s : sv.segs) if ((s.a == a && s.b == b) || (s.a == b && s.b == a)) return true; return false;
+}
+inline bool svNodeTangent(const SurveyorState& sv, int id, float& tx, float& tz) {
+    int nIds[2] = {-1, -1}, cnt = 0;
+    for (const auto& s : sv.segs) {
+        if (s.a == id) { if (cnt < 2) nIds[cnt] = s.b; ++cnt; }
+        else if (s.b == id) { if (cnt < 2) nIds[cnt] = s.a; ++cnt; }
+    }
+    if (cnt != 2) return false;
+    int ic = svFindNodeIdx(sv, id), i0 = svFindNodeIdx(sv, nIds[0]), i1 = svFindNodeIdx(sv, nIds[1]);
+    if (ic < 0 || i0 < 0 || i1 < 0) return false;
+    float d0x = sv.nodes[ic].x - sv.nodes[i0].x, d0z = sv.nodes[ic].z - sv.nodes[i0].z;
+    float d1x = sv.nodes[i1].x - sv.nodes[ic].x, d1z = sv.nodes[i1].z - sv.nodes[ic].z;
+    float l0 = std::hypot(d0x, d0z), l1 = std::hypot(d1x, d1z);
+    if (l0 < 0.05f || l1 < 0.05f) return false;
+    d0x /= l0; d0z /= l0; d1x /= l1; d1z /= l1;
+    if (d0x * d1x + d0z * d1z <= 0.25f) return false;
+    float bx = d0x + d1x, bz = d0z + d1z, bl = std::hypot(bx, bz);
+    if (bl < 1e-4f) return false;
+    tx = bx / bl; tz = bz / bl; return true;
+}
+inline bool svEvalSeg(const SurveyorState& sv, const SvSeg& sg, float t, float& x, float& z, float& fx, float& fz, float& cl) {
+    int ia = svFindNodeIdx(sv, sg.a), ib = svFindNodeIdx(sv, sg.b);
+    if (ia < 0 || ib < 0) return false;
+    const auto& a = sv.nodes[ia]; const auto& b = sv.nodes[ib];
+    float dx = b.x - a.x, dz = b.z - a.z; cl = std::hypot(dx, dz);
+    if (cl < 0.05f) return false;
+    float ux = dx / cl, uz = dz / cl, t0x = ux, t0z = uz, t1x = ux, t1z = uz, rx = 0, rz = 0;
+    if (svNodeTangent(sv, sg.a, rx, rz)) { if (rx * ux + rz * uz < 0) { rx = -rx; rz = -rz; } t0x = rx; t0z = rz; }
+    if (svNodeTangent(sv, sg.b, rx, rz)) { if (rx * ux + rz * uz < 0) { rx = -rx; rz = -rz; } t1x = rx; t1z = rz; }
+    float t2 = t * t, t3 = t2 * t;
+    x = (2*t3-3*t2+1)*a.x + (t3-2*t2+t)*(t0x*cl) + (-2*t3+3*t2)*b.x + (t3-t2)*(t1x*cl);
+    z = (2*t3-3*t2+1)*a.z + (t3-2*t2+t)*(t0z*cl) + (-2*t3+3*t2)*b.z + (t3-t2)*(t1z*cl);
+    float vx = (6*t2-6*t)*a.x + (3*t2-4*t+1)*(t0x*cl) + (-6*t2+6*t)*b.x + (3*t2-2*t)*(t1x*cl);
+    float vz = (6*t2-6*t)*a.z + (3*t2-4*t+1)*(t0z*cl) + (-6*t2+6*t)*b.z + (3*t2-2*t)*(t1z*cl);
+    float vl = std::hypot(vx, vz); if (vl > 1e-4f) { fx = vx / vl; fz = vz / vl; } else { fx = ux; fz = uz; }
+    return true;
+}
+inline int svNearestNode(const SurveyorState& sv, float px, float pz, float maxR) {
+    int best = -1; float bd = maxR;
+    for (const auto& n : sv.nodes) { float d = std::hypot(n.x - px, n.z - pz); if (d <= bd) { bd = d; best = n.id; } }
+    return best;
+}
+inline int svNearestSeg(const SurveyorState& sv, float px, float pz, float maxR) {
+    int best = -1; float bd = maxR;
+    for (size_t i = 0; i < sv.segs.size(); ++i) {
+        float x0=0, z0=0, fx=0, fz=1, cl=0;
+        if (!svEvalSeg(sv, sv.segs[i], 0, x0, z0, fx, fz, cl)) continue;
+        for (int k = 1; k <= 8; ++k) {
+            float x1=0, z1=0; svEvalSeg(sv, sv.segs[i], k/8.0f, x1, z1, fx, fz, cl);
+            float sx = x1-x0, sz = z1-z0, sl2 = sx*sx + sz*sz;
+            float u = sl2 > 1e-5f ? std::clamp(((px-x0)*sx+(pz-z0)*sz)/sl2, 0.f, 1.f) : 0.f;
+            float d = std::hypot(px-(x0+sx*u), pz-(z0+sz*u));
+            if (d <= bd) { bd = d; best = (int)i; } x0 = x1; z0 = z1;
+        }
+    }
+    return best;
+}
+inline void svPushUndo(SurveyorState& sv) {
+    if (sv.undoStack.size() >= 25) sv.undoStack.erase(sv.undoStack.begin());
+    sv.undoStack.push_back({sv.nodes, sv.segs, sv.nextId, sv.selNode, sv.selSeg});
+}
+inline bool svPopUndo(SurveyorState& sv) {
+    if (sv.undoStack.empty()) return false;
+    auto snap = std::move(sv.undoStack.back()); sv.undoStack.pop_back();
+    sv.nodes = std::move(snap.nodes); sv.segs = std::move(snap.segs);
+    sv.nextId = snap.nextId; sv.selNode = snap.selNode; sv.selSeg = snap.selSeg; sv.dirty = true; return true;
+}
+inline void svDeleteNode(SurveyorState& sv, int id) {
+    sv.segs.erase(std::remove_if(sv.segs.begin(), sv.segs.end(), [id](const SvSeg& s){ return s.a==id || s.b==id; }), sv.segs.end());
+    sv.nodes.erase(std::remove_if(sv.nodes.begin(), sv.nodes.end(), [id](const SvNode& n){ return n.id==id; }), sv.nodes.end());
+    if (sv.selNode == id) sv.selNode = -1; sv.selSeg = -1; sv.dirty = true;
+}
+inline void svDeleteSegIdx(SurveyorState& sv, int idx) {
+    if (idx < 0 || idx >= (int)sv.segs.size()) return;
+    sv.segs.erase(sv.segs.begin() + idx); sv.selSeg = -1; sv.dirty = true;
+}
 struct Settings {
 int aaMode = 1;      // 0=OFF, 1=FXAA, 2=MSAA 4X
 int shadowQ = 3;     // 0=OFF, 1=512, 2=1024, 3=2048

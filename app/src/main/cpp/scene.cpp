@@ -5,7 +5,7 @@
 namespace {
 
 struct Mesh { GLuint vao = 0, vbo = 0; GLsizei count = 0; };
-Mesh g_cube, g_cyl, g_cone, g_sphere;
+Mesh g_cube, g_cyl, g_cone, g_sphere, g_ring;
 GLuint g_skyVao = 0, g_postVao = 0;
 GLuint g_shadowFbo = 0, g_shadowTex = 0;
 int g_curShadowSize = 0;
@@ -260,6 +260,15 @@ void buildMeshes() {
         }
     }
     g_sphere = uploadMesh(sp);
+    std::vector<float> rg; const int RS = 24;
+    const float rIn = 0.78f, rOut = 1.0f;
+    for (int i = 0; i < RS; ++i) {
+        float t0 = i * 6.2831853f / RS, t1 = (i + 1) * 6.2831853f / RS;
+        float c0 = std::cos(t0), s0 = std::sin(t0), c1 = std::cos(t1), s1 = std::sin(t1);
+        pushV(rg, rIn*c0, 0, rIn*s0, 0,1,0); pushV(rg, rOut*c1, 0, rOut*s1, 0,1,0); pushV(rg, rOut*c0, 0, rOut*s0, 0,1,0);
+        pushV(rg, rIn*c0, 0, rIn*s0, 0,1,0); pushV(rg, rIn*c1, 0, rIn*s1, 0,1,0); pushV(rg, rOut*c1, 0, rOut*s1, 0,1,0);
+    }
+    g_ring = uploadMesh(rg);
 }
 
 void drawMesh(bool mainPass, const Mesh& mesh, const Mat4& model,
@@ -399,39 +408,90 @@ int poles = hi ? 6 : 4;
 }
 
 void drawSurveyorWorld() {
+    svEnsureStarter(g_app.sv);
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     const auto& sv = g_app.sv;
-    float gx = std::floor(sv.camX / 50.0f) * 50.0f;
-    float gz = std::floor(sv.camZ / 50.0f) * 50.0f;
-    dBox(true, gx, -0.05f, gz, 800.0f, 0.10f, 800.0f,
-         rt.groundCol[0], rt.groundCol[1], rt.groundCol[2], 0.04f, sv.showGrid ? 4 : 1);
-
-    // Rel referensi skala 1067 mm di sumbu Z (-60 m .. +60 m)
-    dBox(true, 0.0f, 0.08f, 0.0f, 4.4f, 0.16f, 120.0f, 0.37f, 0.33f, 0.29f, 0.05f, 2);
-    for (int i = -30; i <= 30; ++i)
-        dBox(true, 0.0f, 0.19f, i * 2.0f, 2.30f, 0.09f, 0.24f, 0.44f, 0.42f, 0.40f, 0.10f);
-    dBox(true, -0.5335f, 0.30f, 0.0f, 0.09f, 0.13f, 120.0f, 0.58f, 0.60f, 0.64f, 0.78f);
-    dBox(true,  0.5335f, 0.30f, 0.0f, 0.09f, 0.13f, 120.0f, 0.58f, 0.60f, 0.64f, 0.78f);
-
-    // Penanda titik pusat dunia (0, 0)
-    drawMesh(true, g_cyl, matBox(0.0f, 1.8f, 0.0f, 0.20f, 3.6f, 0.20f), 0.90f, 0.92f, 0.96f, 0.4f);
-    drawMesh(true, g_sphere, matBox(0.0f, 3.7f, 0.0f, 0.70f, 0.70f, 0.70f), 0.95f, 0.72f, 0.20f, 0.8f, 0, 1.6f);
-
-    // Marker cursor Surveyor sesuai alat aktif
+    float gx = std::floor(sv.camX / 50.0f) * 50.0f, gz = std::floor(sv.camZ / 50.0f) * 50.0f;
+    dBox(true, gx, -0.05f, gz, 800.0f, 0.10f, 800.0f, rt.groundCol[0], rt.groundCol[1], rt.groundCol[2], 0.04f, sv.showGrid ? 4 : 1);
+    float slStep = (sv.dist > 165.0f) ? 3.8f : ((sv.dist > 95.0f) ? 2.4f : 1.55f);
+    for (size_t si = 0; si < sv.segs.size(); ++si) {
+        const auto& sg = sv.segs[si];
+        int ia = svFindNodeIdx(sv, sg.a), ib = svFindNodeIdx(sv, sg.b);
+        if (ia < 0 || ib < 0) continue;
+        const auto& na = sv.nodes[ia]; const auto& nb = sv.nodes[ib];
+        float midX = (na.x + nb.x) * 0.5f, midZ = (na.z + nb.z) * 0.5f;
+        float clen = std::hypot(nb.x - na.x, nb.z - na.z);
+        if (std::hypot(midX - sv.camX, midZ - sv.camZ) > clen * 0.6f + 460.0f) continue;
+        bool isSel = (static_cast<int>(si) == sv.selSeg);
+        int steps = std::clamp(static_cast<int>(std::ceil(clen / 4.8f)), 2, 18);
+        float slR = sg.style==0?0.34f:0.44f, slG = sg.style==0?0.24f:0.42f, slB = sg.style==0?0.16f:0.40f;
+        float rlR = isSel?1.0f:0.58f, rlG = isSel?0.72f:0.60f, rlB = isSel?0.18f:0.64f, rlEm = isSel?1.4f:0.0f;
+        float balR = isSel?0.56f:0.37f, balG = isSel?0.44f:0.33f, balB = isSel?0.24f:0.29f;
+        float x0=0, z0=0, fx=0, fz=1, cl=0;
+        if (!svEvalSeg(sv, sg, 0.0f, x0, z0, fx, fz, cl)) continue;
+        float accSl = 0.0f, accLaa = 12.0f;
+        for (int k = 1; k <= steps; ++k) {
+            float x1=0, z1=0, fx1=0, fz1=1;
+            svEvalSeg(sv, sg, k / static_cast<float>(steps), x1, z1, fx1, fz1, cl);
+            float dx = x1-x0, dz = z1-z0, segL = std::hypot(dx, dz);
+            if (segL > 0.05f) {
+                float sx = dx/segL, sz = dz/segL, mx = (x0+x1)*0.5f, mz = (z0+z1)*0.5f;
+                drawMesh(true, g_cube, matSegBox(mx, 0.08f, mz, sx, sz, 4.1f, 0.16f, segL+0.28f), balR, balG, balB, 0.05f, 2, isSel?0.25f:0.0f);
+                drawMesh(true, g_cube, matSegBox(mx-sz*0.5335f, 0.30f, mz+sx*0.5335f, sx, sz, 0.095f, 0.13f, segL+0.14f), rlR, rlG, rlB, 0.78f, 0, rlEm);
+                drawMesh(true, g_cube, matSegBox(mx+sz*0.5335f, 0.30f, mz-sx*0.5335f, sx, sz, 0.095f, 0.13f, segL+0.14f), rlR, rlG, rlB, 0.78f, 0, rlEm);
+                if (sg.style == 2) {
+                    drawMesh(true, g_cube, matSegBox(mx, 5.4f, mz, sx, sz, 0.05f, 0.05f, segL+0.16f), 0.16f, 0.16f, 0.18f, 0.6f);
+                    float nextLaa = accLaa + segL;
+                    while (nextLaa >= 24.0f) {
+                        float u = std::clamp((24.0f - accLaa)/segL, 0.0f, 1.0f);
+                        float px = x0+dx*u, pz = z0+dz*u;
+                        drawMesh(true, g_cyl, matSegBox(px-sz*2.85f, 3.2f, pz+sx*2.85f, sx, sz, 0.24f, 6.4f, 0.24f), 0.44f, 0.46f, 0.49f, 0.35f);
+                        drawMesh(true, g_cyl, matSegBox(px+sz*2.85f, 3.2f, pz-sx*2.85f, sx, sz, 0.24f, 6.4f, 0.24f), 0.44f, 0.46f, 0.49f, 0.35f);
+                        drawMesh(true, g_cube, matSegBox(px, 6.0f, pz, sx, sz, 6.0f, 0.20f, 0.20f), 0.44f, 0.46f, 0.49f, 0.35f);
+                        nextLaa -= 24.0f; accLaa -= 24.0f;
+                    }
+                    accLaa = nextLaa;
+                }
+                if (std::hypot(mx - sv.camX, mz - sv.camZ) < 175.0f) {
+                    float nextSl = accSl + segL;
+                    while (nextSl >= slStep) {
+                        float u = std::clamp((slStep - accSl)/segL, 0.0f, 1.0f);
+                        drawMesh(true, g_cube, matSegBox(x0+dx*u, 0.19f, z0+dz*u, sx, sz, 2.30f, 0.09f, 0.24f), slR, slG, slB, 0.10f);
+                        nextSl -= slStep; accSl -= slStep;
+                    }
+                    accSl = nextSl;
+                }
+            }
+            x0 = x1; z0 = z1;
+        }
+    }
+    float ringBase = std::clamp(sv.dist * 0.025f, 1.55f, 3.2f);
+    for (const auto& n : sv.nodes) {
+        if (std::hypot(n.x - sv.camX, n.z - sv.camZ) > 460.0f) continue;
+        bool isSel = (n.id == sv.selNode), isJunc = (svNodeDegree(sv, n.id) >= 3);
+        float r=0.96f, g=0.98f, b=1.0f, em=0.9f, rad=ringBase;
+        if (isSel) { r=1.0f; g=0.80f; b=0.18f; em=2.0f; rad=ringBase*1.28f; }
+        else if (isJunc) { r=0.24f; g=0.94f; b=0.56f; em=1.4f; rad=ringBase*1.15f; }
+        drawMesh(true, g_ring, matBox(n.x, 0.42f, n.z, rad, 1.0f, rad), r, g, b, 0.5f, 0, em);
+        if (isSel) {
+            drawMesh(true, g_cyl, matBox(n.x, 1.8f, n.z, 0.22f, 3.2f, 0.22f), r, g, b, 0.5f, 0, 1.4f);
+            drawMesh(true, g_sphere, matBox(n.x, 3.6f, n.z, 0.85f, 0.85f, 0.85f), r, g, b, 0.8f, 0, 2.2f);
+        }
+    }
     if (sv.hasCursor) {
-        static const float kTC[5][3] = {
-            {0.30f, 0.72f, 1.00f}, // PILIH
-            {0.98f, 0.80f, 0.24f}, // REL
-            {0.26f, 0.90f, 0.56f}, // WESEL
-            {0.28f, 0.84f, 0.96f}, // OBJEK
-            {0.96f, 0.28f, 0.26f}, // HAPUS
-        };
-        int ti = std::clamp(sv.tool, 0, 4);
-        float r = kTC[ti][0], g = kTC[ti][1], b = kTC[ti][2];
-        dBox(true, sv.cursorX, 0.06f, sv.cursorZ, 2.2f, 0.08f, 0.30f, r, g, b, 0.5f, 0, 1.8f);
-        dBox(true, sv.cursorX, 0.06f, sv.cursorZ, 0.30f, 0.08f, 2.2f, r, g, b, 0.5f, 0, 1.8f);
-        drawMesh(true, g_cyl, matBox(sv.cursorX, 1.4f, sv.cursorZ, 0.16f, 2.8f, 0.16f), r, g, b, 0.5f, 0, 1.2f);
-        drawMesh(true, g_sphere, matBox(sv.cursorX, 2.9f, sv.cursorZ, 0.65f, 0.65f, 0.65f), r, g, b, 0.8f, 0, 2.2f);
+        bool onSel = false;
+        if (sv.selNode >= 0) {
+            int si = svFindNodeIdx(sv, sv.selNode);
+            if (si >= 0 && std::hypot(sv.nodes[si].x - sv.cursorX, sv.nodes[si].z - sv.cursorZ) < 0.8f) onSel = true;
+        }
+        if (!onSel) {
+            static const float kTC[5][3] = {{0.30f,0.72f,1.0f},{0.98f,0.80f,0.24f},{0.26f,0.90f,0.56f},{0.28f,0.84f,0.96f},{0.96f,0.28f,0.26f}};
+            int ti = std::clamp(sv.tool, 0, 4); float r=kTC[ti][0], g=kTC[ti][1], b=kTC[ti][2];
+            dBox(true, sv.cursorX, 0.06f, sv.cursorZ, 2.2f, 0.08f, 0.28f, r, g, b, 0.5f, 0, 1.8f);
+            dBox(true, sv.cursorX, 0.06f, sv.cursorZ, 0.28f, 0.08f, 2.2f, r, g, b, 0.5f, 0, 1.8f);
+            drawMesh(true, g_cyl, matBox(sv.cursorX, 1.25f, sv.cursorZ, 0.14f, 2.5f, 0.14f), r, g, b, 0.5f, 0, 1.2f);
+            drawMesh(true, g_sphere, matBox(sv.cursorX, 2.65f, sv.cursorZ, 0.58f, 0.58f, 0.58f), r, g, b, 0.8f, 0, 2.0f);
+        }
     }
 }
 
