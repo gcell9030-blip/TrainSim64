@@ -1555,12 +1555,6 @@ void ensureLoaded() {
 static bool g_poseOn = false;
 static TrainzPose g_pose{};
 static bool (*g_carPoseFn)(float, TrainzPose&) = nullptr;
-void trainzSetPose(bool on, float x, float y, float z, float fx, float fz) {
-    float l = std::hypot(fx, fz);
-    g_poseOn = on && (l > 1e-5f);
-    if (g_poseOn) g_pose = {x, y, z, fx / l, fz / l};
-}
-void trainzSetCarPoseFn(bool (*fn)(float, TrainzPose&)) { g_carPoseFn = fn; }
 void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
     Mat4 gxf = pt.glXf;
     if (pt.kinIdx >= 0 && pt.kinIdx < (int)g_cur.kins.size()) {
@@ -1790,6 +1784,12 @@ static void trainzDrawShadowOne(GLint uShLS, GLint uShModel, const float* ls16, 
     }
     glBindVertexArray(0); glEnable(GL_CULL_FACE);
 }
+void trainzSetPose(bool on, float x, float y, float z, float fx, float fz) {
+    float l = std::hypot(fx, fz);
+    g_poseOn = on && (l > 1e-5f);
+    if (g_poseOn) g_pose = {x, y, z, fx / l, fz / l};
+}
+void trainzSetCarPoseFn(bool (*fn)(float, TrainzPose&)) { g_carPoseFn = fn; }
 void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz) {
     bool studio = (yOff < -0.1f);
     bool svPO = g_poseOn; TrainzPose svP = g_pose; if (studio) g_poseOn = false;
