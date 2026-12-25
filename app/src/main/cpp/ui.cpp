@@ -818,21 +818,32 @@ void drawSurveyor(const Metrics& m) {
                 int mi = pg*4+j; if (mi >= (int)mods.size()) break;
                 Rect r = {d.x+10*u, d.y+28*u+j*23*u, d.w-20*u, 20*u};
                 bool sel = (g_app.selectedMod == mi);
-                std::string nm = mods[mi].name; if (nm.size() > 21) nm = nm.substr(0,19)+"..";
+                std::string nm = (mods[mi].isLoco ? "[L] " : "[G] ") + mods[mi].name; if (nm.size() > 21) nm = nm.substr(0,19)+"..";
                 uiRRect(r.x, r.y, r.w, r.h, 4*u, sel?0.18f:0.10f, sel?0.48f:0.14f, sel?0.80f:0.19f, 0.92f);
                 uiText(nm.c_str(), r.x+7*u, r.y+r.h*0.5f, 7.2f*u, 0, true, 1,1,1,1, false);
             }
-            char m1[32], m2[32];
-            std::snprintf(m1, sizeof(m1), "Total Mod : %zu", mods.size());
-            std::snprintf(m2, sizeof(m2), "Halaman   : %d / %d", pg+1, pages);
-            uiText(m1, d.x+12*u, py+ph*0.33f, 7.4f*u, 0, true, 0.98f,0.78f,0.32f,0.96f, false);
-            uiText(m2, d.x+12*u, py+ph*0.68f, 7.2f*u, 0, false, 0.86f,0.92f,0.98f,0.92f, false);
-            uiRRect(d.x+6*u, ay, 30*u, 24*u, 4*u, 0.16f,0.22f,0.30f,0.94f);
-            uiRRect(d.x+40*u, ay, d.w-80*u, 24*u, 4*u, 0.14f,0.38f,0.62f,0.95f);
-            uiRRect(d.x+d.w-36*u, ay, 30*u, 24*u, 4*u, 0.16f,0.22f,0.30f,0.94f);
-            uiText("<", d.x+21*u, ay+12*u, 9.0f*u, 1, true, 1,1,1,1, false);
-            uiText("SCAN MOD", d.x+d.w*0.5f, ay+12*u, 7.4f*u, 1, true, 1,1,1,1, false);
-            uiText(">", d.x+d.w-21*u, ay+12*u, 9.0f*u, 1, true, 1,1,1,1, false);
+            int cc = trainzGetConsistCount();
+            bool cv = trainzIsConsistView(), hasM = (g_app.selectedMod >= 0 && g_app.selectedMod < (int)mods.size());
+            const char* sm = trainzGetConsistSummary();
+            std::string sum = (cc > 0 && sm && sm[0]) ? sm : "Tap mod -> +RKG";
+            if (sum.size() > 21) sum = sum.substr(0, 19) + "..";
+            char m1[48], m2[48];
+            std::snprintf(m1, sizeof(m1), "Mod:%zu | Rkg:%d [%s]", mods.size(), cc, cv ? "RKG" : "1");
+            std::snprintf(m2, sizeof(m2), "Hal %d/%d | %s", pg+1, pages, sum.c_str());
+            uiText(m1, d.x+12*u, py+ph*0.33f, 7.0f*u, 0, true, 0.98f,0.78f,0.32f,0.96f, false);
+            uiText(m2, d.x+12*u, py+ph*0.68f, 6.6f*u, 0, false, 0.86f,0.92f,0.98f,0.92f, false);
+            uiRRect(d.x+6*u, ay, 18*u, 24*u, 4*u, 0.16f,0.22f,0.30f,0.94f);
+            uiRRect(d.x+26*u, ay, 18*u, 24*u, 4*u, 0.16f,0.22f,0.30f,0.94f);
+            uiRRect(d.x+46*u, ay, 30*u, 24*u, 4*u, 0.14f,0.38f,0.62f,0.95f);
+            uiRRect(d.x+78*u, ay, 30*u, 24*u, 4*u, hasM?0.16f:0.18f, hasM?0.56f:0.18f, hasM?0.34f:0.22f, hasM?0.95f:0.68f);
+            uiRRect(d.x+110*u, ay, 25*u, 24*u, 4*u, cc>0?0.66f:0.18f, cc>0?0.40f:0.18f, cc>0?0.14f:0.22f, cc>0?0.95f:0.68f);
+            uiRRect(d.x+137*u, ay, 27*u, 24*u, 4*u, cc>0?0.68f:0.18f, cc>0?0.20f:0.18f, cc>0?0.20f:0.22f, cc>0?0.95f:0.68f);
+            uiText("<", d.x+15*u, ay+12*u, 8.2f*u, 1, true, 1,1,1,1, false);
+            uiText(">", d.x+35*u, ay+12*u, 8.2f*u, 1, true, 1,1,1,1, false);
+            uiText("SCAN", d.x+61*u, ay+12*u, 5.8f*u, 1, true, 1,1,1,1, false);
+            uiText("+RKG", d.x+93*u, ay+12*u, 5.8f*u, 1, true, 1,1,1,1, false);
+            uiText("POP", d.x+122.5f*u, ay+12*u, 5.8f*u, 1, true, 1,1,1,1, false);
+            uiText("RST", d.x+150.5f*u, ay+12*u, 5.8f*u, 1, true, 1,1,1,1, false);
         }
     }
 
@@ -1068,12 +1079,21 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                                 int mi = pg*4+j; if (mi >= (int)mods.size()) break;
                                 if (inRect({d.x+10*u, d.y+28*u+j*23*u, d.w-20*u, 20*u}, x, y)) {
                                     g_app.selectedMod = mi; trainzRequestLoad(mi);
-                                    std::snprintf(sv.status, sizeof(sv.status), "Mod: %s", mods[mi].name.c_str()); return;
+                                    std::snprintf(sv.status, sizeof(sv.status), "Mod: %s (+RKG gabung)", mods[mi].name.c_str()); return;
                                 }
                             }
-                            if (inRect({d.x+6*u, ay, 30*u, 24*u}, x, y)) { sv.modPage=(sv.modPage+pages-1)%pages; return; }
-                            if (inRect({d.x+d.w-36*u, ay, 30*u, 24*u}, x, y)) { sv.modPage=(sv.modPage+1)%pages; return; }
-                            if (inRect({d.x+40*u, ay, d.w-80*u, 24*u}, x, y)) { trainzScanAll(); sv.modPage=0; std::snprintf(sv.status, sizeof(sv.status), "Scan: %zu mod", trainzGetMods().size()); return; }
+                            if (inRect({d.x+6*u, ay, 18*u, 24*u}, x, y)) { sv.modPage=(sv.modPage+pages-1)%pages; return; }
+                            if (inRect({d.x+26*u, ay, 18*u, 24*u}, x, y)) { sv.modPage=(sv.modPage+1)%pages; return; }
+                            if (inRect({d.x+46*u, ay, 30*u, 24*u}, x, y)) { trainzScanAll(); sv.modPage=0; if (g_app.selectedMod >= (int)trainzGetMods().size()) g_app.selectedMod=-1; std::snprintf(sv.status, sizeof(sv.status), "Scan: %zu mod", trainzGetMods().size()); return; }
+                            if (inRect({d.x+78*u, ay, 30*u, 24*u}, x, y)) {
+                                if (g_app.selectedMod >= 0 && g_app.selectedMod < (int)mods.size()) {
+                                    trainzConsistAdd(g_app.selectedMod); if (!trainzIsConsistView()) trainzToggleConsistView();
+                                    std::snprintf(sv.status, sizeof(sv.status), "+Rkg (%d): %.72s", trainzGetConsistCount(), trainzGetConsistSummary());
+                                } else std::snprintf(sv.status, sizeof(sv.status), "Pilih mod dulu di daftar KRT");
+                                return;
+                            }
+                            if (inRect({d.x+110*u, ay, 25*u, 24*u}, x, y)) { trainzConsistPop(); std::snprintf(sv.status, sizeof(sv.status), "Rangkaian: %d unit", trainzGetConsistCount()); return; }
+                            if (inRect({d.x+137*u, ay, 27*u, 24*u}, x, y)) { trainzConsistReset(); if (trainzIsConsistView()) trainzToggleConsistView(); std::snprintf(sv.status, sizeof(sv.status), "Rangkaian direset"); return; }
                         }
                         return;
                     }
