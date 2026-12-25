@@ -1909,7 +1909,7 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
         float tf=g_sim.thr/8.0f;
         for(auto& em:g_cur.smokeEmitters){ em.acc+=fxDt*(2.5f+tf*14.0f);
             while(em.acc>=1.0f&&g_cur.smokePuffs.size()<72){ em.acc-=1.0f; SmokePuff pf;
-                pf.pos[0]=em.pos[0]+(fr()-0.5f)*0.22f; pf.pos[1]=em.pos[1]+0.38f+yOff; pf.pos[2]=em.pos[2]+tz+(fr()-0.5f)*0.22f;
+                float ex=g_cur.flip180?-em.pos[0]:em.pos[0], ez=g_cur.flip180?-em.pos[2]:em.pos[2]; if(g_poseOn){float rx=-g_pose.fz,rz=g_pose.fx,bx=-g_pose.fx,bz=-g_pose.fz; pf.pos[0]=rx*ex+bx*ez+g_pose.x+(fr()-0.5f)*0.22f; pf.pos[1]=em.pos[1]+0.38f+yOff+g_pose.y; pf.pos[2]=rz*ex+bz*ez+g_pose.z+(fr()-0.5f)*0.22f;} else{pf.pos[0]=ex+(fr()-0.5f)*0.22f; pf.pos[1]=em.pos[1]+0.38f+yOff; pf.pos[2]=ez+tz+(fr()-0.5f)*0.22f;}
                 pf.vel[0]=(fr()-0.5f)*0.35f; pf.vel[1]=em.velocity*(0.65f+tf*1.15f); pf.vel[2]=(fr()-0.5f)*0.35f;
                 pf.age=0; pf.life=em.life*(0.75f+0.5f*fr()); pf.s0=em.minSize*(0.8f+0.7f*tf); pf.s1=em.maxSize*(0.75f+0.9f*tf);
                 float sh=0.62f-0.36f*tf; pf.col[0]=sh;pf.col[1]=sh;pf.col[2]=sh+0.02f;pf.col[3]=0.22f+0.32f*tf;

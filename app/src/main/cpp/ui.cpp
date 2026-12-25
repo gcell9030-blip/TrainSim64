@@ -355,10 +355,10 @@ void drawDriveHud(const Metrics& m) {
     uiRRect(mb.x, mb.y, mb.w, mb.h, 6*u, 0.8f, 0.86f, 0.94f, 0.35f, 1.0f*u);
     uiText("MENU", mb.x + mb.w*0.5f, mb.y + mb.h*0.5f, 9.8f*u, 1, true, 0.96f, 0.98f, 1.0f, 1.0f, false);
 
-    const char* camNames[3] = {"ORBIT", "KAB", "CHASE"};
+    const char* camNames[4] = {"ORBIT", "KAB", "CHASE", "FREE"};
     char camCabBuf[24]; std::snprintf(camCabBuf, sizeof(camCabBuf), "KAB %d/%d", trainzGetCabCamIdx()+1, std::max(1, trainzGetCabCamCount()));
     char topBuf[72], clkBuf[16];
-    std::snprintf(topBuf, sizeof(topBuf), "%s  ·  %s  ·  %.2f km", (g_app.selectedMod >= 0 ? trainzGetActiveName() : kTrains[g_app.selectedTrain].name), (g_app.camMode==1 && trainzGetCabCamCount()>0 ? camCabBuf : camNames[g_app.camMode]), std::max(0.0f, g_app.distMeters) / 1000.0f);
+    std::snprintf(topBuf, sizeof(topBuf), "%s  ·  %s  ·  %.2f km", (g_app.selectedMod >= 0 ? trainzGetActiveName() : kTrains[g_app.selectedTrain].name), (g_app.camMode==1 && trainzGetCabCamCount()>0 ? camCabBuf : camNames[std::clamp(g_app.camMode,0,3)]), std::max(0.0f, g_app.distMeters) / 1000.0f);
     Rect ob = {82*u, 8*u, 52*u, 24*u};
     uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.09f, 0.12f, 0.16f, 0.80f);
     uiRRect(ob.x, ob.y, ob.w, ob.h, 6*u, 0.8f, 0.86f, 0.94f, 0.35f, 1.0f*u);
@@ -483,11 +483,46 @@ void drawDriveHud(const Metrics& m) {
             uiRRect(cx - 7*u, hy - 0.7f*u, 14*u, 1.4f*u, 0.7f*u, 0.18f, 0.22f, 0.28f, 1);
         }
     }
-    float tabL = m.rightEnd - 5*m.slotW, tabW = (5*m.slotW)/3.0f;
-    for (int i = 0; i < 3; ++i) {
+    float tabL = m.rightEnd - 5*m.slotW, tabW = (5*m.slotW)/4.0f;
+    for (int i = 0; i < 4; ++i) {
         bool act = (i == g_app.camMode);
         if (act) uiRRect(tabL + tabW*i + 5*u, m.camY - 9*u, tabW - 10*u, 17*u, 5*u, 0.16f, 0.48f, 0.80f, 0.65f);
         uiText(camNames[i], tabL + tabW*(i+0.5f), m.camY, 8.8f*u, 1, true, act?1.0f:0.86f, act?1.0f:0.90f, act?1.0f:0.94f, act?1.0f:0.62f, false);
+    }
+    {
+        const SwMarker* mks = nullptr; int nm = drvGetSwMarkers(&mks);
+        for (int i = 0; i < nm; ++i) {
+            float sx = mks[i].u * m.w, sy = mks[i].v * m.h;
+            if (sy < 44*u || sy > m.h - 46*u || sx < 44*u || sx > m.w - 44*u) continue;
+            if (sx > m.panelLeft - 24*u && sy > m.trackTop - 52*u) continue;
+            bool alt = (mks[i].idx & 1) != 0;
+            float bw = 72*u, bh = 22*u;
+            uiRRect(sx-bw*0.5f, sy-bh*0.5f, bw, bh, 6*u, alt?0.36f:0.06f, alt?0.20f:0.30f, alt?0.04f:0.16f, 0.90f);
+            uiRRect(sx-bw*0.5f, sy-bh*0.5f, bw, bh, 6*u, alt?1.0f:0.24f, alt?0.78f:0.98f, alt?0.18f:0.56f, 0.96f, 1.2f*u);
+            char sb[24]; std::snprintf(sb, sizeof(sb), "#%d %d/%d", mks[i].id, mks[i].idx+1, mks[i].cnt);
+            uiText(sb, sx, sy, 8.2f*u, 1, true, 1,1,1,1, false);
+        }
+    }
+    {
+        char tMsg[80]; float tA = 0.0f; drvGetToast(tMsg, sizeof(tMsg), &tA);
+        if (tA > 0.01f && tMsg[0]) {
+            float tw = 240*u, th = 24*u, tx = (m.w - tw)*0.5f, ty = 38*u;
+            uiRRect(tx, ty, tw, th, 6*u, 0.06f, 0.24f, 0.14f, 0.92f*tA);
+            uiRRect(tx, ty, tw, th, 6*u, 0.28f, 0.96f, 0.56f, 0.90f*tA, 1.0f*u);
+            uiText(tMsg, m.w*0.5f, ty+th*0.5f, 8.8f*u, 1, true, 0.95f,1.0f,0.96f, tA, false);
+        }
+    }
+    if (g_app.camMode == 3) {
+        static const char* kFc[12] = {"L<","^","L>","Y+","<","v",">","Y-","P+","P-","RST","FOC"};
+        float x0 = 14*u, y0 = m.h - 150*u, bw = 36*u, bh = 25*u, gp = 4*u;
+        uiRRect(x0-4*u, y0-4*u, bw*4+gp*3+8*u, bh*3+gp*2+8*u, 7*u, 0.05f, 0.08f, 0.12f, 0.72f);
+        for (int i = 0; i < 12; ++i) {
+            int cx = i % 4, cy = i / 4;
+            float rx = x0 + cx*(bw+gp), ry = y0 + cy*(bh+gp);
+            bool hi = (i==10 || i==11);
+            uiRRect(rx, ry, bw, bh, 5*u, hi?0.16f:0.12f, hi?0.36f:0.20f, hi?0.58f:0.30f, 0.90f);
+            uiText(kFc[i], rx+bw*0.5f, ry+bh*0.5f, 8.2f*u, 1, true, 1,1,1,1, false);
+        }
     }
     if (g_app.loadFade > 0.001f) uiGradV(0, 0, m.w, m.h, 0.04f, 0.06f, 0.09f, g_app.loadFade, g_app.loadFade);
 }
@@ -1230,18 +1265,50 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         } else {
             if (inRect({12*u, 8*u, 64*u, 24*u}, x, y)) { g_app.screen = SCR_MENU; return; }
             if (inRect({82*u, 8*u, 52*u, 24*u}, x, y)) { g_app.prevScreen = SCR_DRIVE; g_app.screen = SCR_OPTIONS; return; }
-            { float swD=0; if (drvAheadSwitch(&swD)>=0 && inRect({m.w-196*u,8*u,110*u,24*u},x,y)) { int nb=-1; drvToggleAheadSwitch(&nb); return; } }
+            { float swD=0; if ((drvAheadSwitch(&swD)>=0) && inRect({m.w-196*u,8*u,110*u,24*u},x,y)) { int nb=-1; drvToggleAheadSwitch(&nb); return; } }
             if (inRect({m.w - 78*u, 8*u, 66*u, 24*u}, x, y)) { g_app.cfg.timePreset = (g_app.cfg.timePreset + 1) % 5; g_app.cfgDirty = true; return; }
+            if (g_app.camMode == 3) {
+                float x0 = 14*u, y0 = m.h - 150*u, bw = 36*u, bh = 25*u, gp = 4*u;
+                for (int i = 0; i < 12; ++i) {
+                    int cx = i % 4, cy = i / 4;
+                    if (inRect({x0+cx*(bw+gp), y0+cy*(bh+gp), bw, bh}, x, y)) {
+                        if (i==0) drvFreeCamLook(0.20f, 0.0f);
+                        else if (i==1) drvFreeCamMove(5.0f, 0.0f, 0.0f);
+                        else if (i==2) drvFreeCamLook(-0.20f, 0.0f);
+                        else if (i==3) drvFreeCamMove(0.0f, 0.0f, 1.8f);
+                        else if (i==4) drvFreeCamMove(0.0f, -5.0f, 0.0f);
+                        else if (i==5) drvFreeCamMove(-5.0f, 0.0f, 0.0f);
+                        else if (i==6) drvFreeCamMove(0.0f, 5.0f, 0.0f);
+                        else if (i==7) drvFreeCamMove(0.0f, 0.0f, -1.8f);
+                        else if (i==8) drvFreeCamLook(0.0f, 0.12f);
+                        else if (i==9) drvFreeCamLook(0.0f, -0.12f);
+                        else drvFreeCamReset();
+                        return;
+                    }
+                }
+            }
+            {
+                const SwMarker* mks = nullptr; int nm = drvGetSwMarkers(&mks);
+                for (int i = 0; i < nm; ++i) {
+                    float sx = mks[i].u * m.w, sy = mks[i].v * m.h;
+                    if (sy < 44*u || sy > m.h - 46*u || sx < 44*u || sx > m.w - 44*u) continue;
+                    if (sx > m.panelLeft - 24*u && sy > m.trackTop - 52*u) continue;
+                    if (inRect({sx-44*u, sy-18*u, 88*u, 36*u}, x, y)) {
+                        drvToggleSwitchById(mks[i].id, nullptr, nullptr, nullptr);
+                        return;
+                    }
+                }
+            }
             if (std::abs(y - m.iconY) <= 15*u) for (int i = 0; i < 5; ++i) if (std::abs(x - slotCx(m, i)) <= m.slotW*0.46f) {
                 if (i == 0) g_app.headlightOn = !g_app.headlightOn;
                 else if (i == 1) { g_app.hornFlash = (g_app.selectedMod >= 0 ? 1.0f : 0.55f); if (g_app.cfg.soundOn) g_app.hornTrig = true; }
                 else if (i == 2) resetTrainState();
                 else if (i == 3) { g_app.leverVal[1] = 0; g_app.leverVal[3] = 4; }
-                else { if (g_app.camMode == 1 && g_app.selectedMod >= 0 && trainzCycleCabCam()) { g_app.cabYaw = 0; g_app.cabPitch = 0; } else { g_app.camMode = (g_app.camMode + 1) % 3; g_app.cabYaw = 0; g_app.cabPitch = 0; } }
+                else { if (g_app.camMode == 1 && g_app.selectedMod >= 0 && trainzCycleCabCam()) { g_app.cabYaw = 0; g_app.cabPitch = 0; } else { g_app.camMode = (g_app.camMode + 1) % 4; g_app.cabYaw = 0; g_app.cabPitch = 0; } }
                 return;
             }
             float tabL = m.rightEnd - 5*m.slotW;
-            if (y >= m.h - 22*u && x >= tabL && x <= m.rightEnd) { { int nc = std::clamp((int)(((x - tabL)/(5*m.slotW))*3), 0, 2); if (nc == 1 && g_app.camMode == 1 && g_app.selectedMod >= 0) { trainzCycleCabCam(); g_app.cabYaw = 0; g_app.cabPitch = 0; } else if (nc == 1) { g_app.cabYaw = 0; g_app.cabPitch = 0; } g_app.camMode = nc; } return; }
+            if (y >= m.h - 22*u && x >= tabL && x <= m.rightEnd) { { int nc = std::clamp((int)(((x - tabL)/(5*m.slotW))*4), 0, 3); if (nc == 1 && g_app.camMode == 1 && g_app.selectedMod >= 0) { trainzCycleCabCam(); g_app.cabYaw = 0; g_app.cabPitch = 0; } else if (nc == 1) { g_app.cabYaw = 0; g_app.cabPitch = 0; } g_app.camMode = nc; } return; }
             if (y >= m.trackTop - 12*u && y <= m.trackBot + 12*u) for (int i = 0; i < 5; ++i)
                 if (std::abs(x - slotCx(m, i)) <= m.slotW*0.48f && g_leverPid[i] == -1) { g_leverPid[i] = pid; updateLever(m, i, y); return; }
         }

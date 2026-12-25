@@ -694,19 +694,64 @@ int drvAheadSwitch(float* outDist) {
     if (outDist) *outDist = d;
     return nid;
 }
+static std::vector<SwMarker> g_swMarkers;
+static char g_drvToast[80] = "";
+static float g_drvToastT = 0.0f;
+static bool g_fcInit = false;
+static float g_fcX = 0.0f, g_fcY = 6.0f, g_fcZ = 0.0f, g_fcYaw = 0.0f, g_fcPitch = -0.18f;
+static void drvSetToast(const char* msg) {
+    std::snprintf(g_drvToast, sizeof(g_drvToast), "%s", msg ? msg : "");
+    g_drvToastT = 2.4f;
+}
+int drvGetSwMarkers(const SwMarker** out) {
+    if (out) *out = g_swMarkers.empty() ? nullptr : g_swMarkers.data();
+    return (int)g_swMarkers.size();
+}
+void drvGetToast(char* out, int cap, float* outAlpha) {
+    if (out && cap > 0) std::snprintf(out, cap, "%s", g_drvToast);
+    if (outAlpha) *outAlpha = std::clamp(g_drvToastT / 0.6f, 0.0f, 1.0f);
+}
+void drvFreeCamMove(float fwd, float right, float up) {
+    float fx = std::sin(g_fcYaw), fz = std::cos(g_fcYaw);
+    float rx = -fz, rz = fx;
+    g_fcX += fx * fwd + rx * right;
+    g_fcZ += fz * fwd + rz * right;
+    g_fcY = std::clamp(g_fcY + up, 1.0f, 120.0f);
+}
+void drvFreeCamLook(float dYaw, float dPitch) {
+    g_fcYaw += dYaw;
+    g_fcPitch = std::clamp(g_fcPitch + dPitch, -1.25f, 1.25f);
+}
+void drvFreeCamReset() { g_fcInit = false; }
+int drvToggleSwitchById(int id, int* outIdx, int* outCnt, int* outNb) {
+    auto br = svGetBr(g_app.sv, id);
+    int n = (int)br.size();
+    if (n < 3) return -1;
+    int nb = svToggleSwitch(g_app.sv, id);
+    int k = ((svGetSw(g_app.sv, id) % n) + n) % n;
+    if (outIdx) *outIdx = k;
+    if (outCnt) *outCnt = n;
+    if (outNb) *outNb = nb;
+    char msg[80];
+    std::snprintf(msg, sizeof(msg), "WESEL #%d -> cabang %d/%d (#%d)", id, k + 1, n, nb);
+    drvSetToast(msg);
+    return id;
+}
 int drvToggleAheadSwitch(int* outNb) {
-    float d = 0.0f; int nid = drvAheadSwitch(&d); if (nid < 0) return -1;
-    int nb = svToggleSwitch(g_app.sv, nid); if (outNb) *outNb = nb;
-    return nid;
+    float d = 0.0f; int nid = drvAheadSwitch(&d);
+    if (nid < 0 && !g_swMarkers.empty()) nid = g_swMarkers[0].id;
+    if (nid < 0) return -1;
+    return drvToggleSwitchById(nid, nullptr, nullptr, outNb);
 }
 void resetTrainState() {
     g_app.leverVal[0] = 2; g_app.leverVal[1] = 0; g_app.leverVal[2] = 0; g_app.leverVal[3] = 0; g_app.leverVal[4] = 0;
     g_app.distMeters = 0.0f; g_app.speedMps = 0.0f;
     g_app.mrPsi = 136.0f; g_app.eqPsi = 90.0f; g_app.tpPsi = 90.0f; g_app.bcPsi = 0.0f; g_app.loadVal = 0.0f;
-    g_drvRoute = -1; g_drvTrack = SvTrackPos{}; drvSyncTrack();
+    g_drvRoute = -1; g_drvTrack = SvTrackPos{}; g_fcInit = false; drvSyncTrack();
 }
 void stepPhysics(float dt) {
     if (g_app.hornFlash > 0.0f) g_app.hornFlash = std::max(0.0f, g_app.hornFlash - dt);
+    if (g_drvToastT > 0.0f) g_drvToastT = std::max(0.0f, g_drvToastT - dt);
     if (g_app.screen != SCR_DRIVE) return;
     int rev = g_app.leverVal[0] - 1, thr = g_app.leverVal[1], dyn = g_app.leverVal[2], trn = g_app.leverVal[3], ind = g_app.leverVal[4] * 5;
     float eqT = g_app.eqPsi, eqR = 10.0f;
@@ -870,6 +915,20 @@ void sceneRenderFrame(float dt) {
         }
     } else if (g_app.camMode == 2) {
         target = {pX, pY + 2.2f, pZ}; camPos = {pX + pRx*10.5f + pFx*22.0f, pY + 2.2f, pZ + pRz*10.5f + pFz*22.0f};
+    } else if (g_app.camMode == 3) {
+        if (!g_fcInit) {
+            g_fcInit = true;
+            g_fcX = pX + pRx * 11.0f + pFx * 16.0f;
+            g_fcY = pY + 6.5f;
+            g_fcZ = pZ + pRz * 11.0f + pFz * 16.0f;
+            g_fcYaw = std::atan2(pX - g_fcX, pZ - g_fcZ);
+            g_fcPitch = -0.18f;
+        }
+        camPos = {g_fcX, g_fcY, g_fcZ};
+        float cp_ = std::cos(g_fcPitch);
+        target = {g_fcX + std::sin(g_fcYaw) * cp_ * 30.0f,
+                  g_fcY + std::sin(g_fcPitch) * 30.0f,
+                  g_fcZ + std::cos(g_fcYaw) * cp_ * 30.0f};
     } else {
         target = {pX, pY + 2.3f, pZ}; float oy = pYaw + g_app.yaw;
         camPos = {target.x + g_app.dist * std::cos(g_app.pitch) * std::sin(oy),
@@ -878,7 +937,27 @@ void sceneRenderFrame(float dt) {
     }
     Vec3 camFwd = vNorm(vSub(target, camPos)), camRight = vNorm(vCross(camFwd, {0,1,0})), camUp = vCross(camRight, camFwd);
     float fovRad = ((g_app.camMode==1&&driveView)?65.0f:48.0f) * (3.14159265f / 180.0f), aspect = static_cast<float>(g_app.width) / static_cast<float>(g_app.height);
-    Mat4 vp = matMul(matPerspective(fovRad, aspect, 0.2f, surveyor ? 650.0f : 380.0f), matLookAt(camPos, target, {0,1,0}));
+    Mat4 vp = matMul(matPerspective(fovRad, aspect, 0.2f, (surveyor || g_app.camMode==3) ? 650.0f : 380.0f), matLookAt(camPos, target, {0,1,0}));
+    g_swMarkers.clear();
+    if (drvOnSv) {
+        for (const auto& n : g_app.sv.nodes) {
+            auto br = svGetBr(g_app.sv, n.id); int cnt = (int)br.size(); if (cnt < 3) continue;
+            float dn = std::hypot(n.x - camPos.x, n.z - camPos.z); if (dn > 240.0f) continue;
+            float wx = n.x, wy = n.y + 3.4f, wz = n.z;
+            float cx = vp.m[0]*wx + vp.m[4]*wy + vp.m[8]*wz + vp.m[12];
+            float cy = vp.m[1]*wx + vp.m[5]*wy + vp.m[9]*wz + vp.m[13];
+            float cw = vp.m[3]*wx + vp.m[7]*wy + vp.m[11]*wz + vp.m[15];
+            if (cw > 0.25f) {
+                float nx = cx / cw, ny = cy / cw;
+                if (nx >= -0.98f && nx <= 0.98f && ny >= -0.98f && ny <= 0.98f) {
+                    int k = ((svGetSw(g_app.sv, n.id) % cnt) + cnt) % cnt;
+                    g_swMarkers.push_back({n.id, k, cnt, br[k].nb, nx*0.5f+0.5f, 0.5f-ny*0.5f, std::hypot(n.x-pX, n.z-pZ)});
+                }
+            }
+        }
+        std::sort(g_swMarkers.begin(), g_swMarkers.end(), [](const SwMarker& a, const SwMarker& b){ return a.dist < b.dist; });
+        if (g_swMarkers.size() > 8) g_swMarkers.resize(8);
+    }
 
     if (!studio) {
         glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glUseProgram(g_skyProg);
@@ -941,11 +1020,32 @@ void sceneRenderFrame(float dt) {
             dBox(true, gx, -0.05f, gz, 900.f, 0.10f, 900.f, rt.groundCol[0], rt.groundCol[1], rt.groundCol[2], 0.04f, 1);
             drawSvTracksOnly(g_app.sv, pX, pZ, (g_app.cfg.detail == 1) ? 1.55f : 2.6f, false);
             for (const auto& n : g_app.sv.nodes) {
-                if (svNDeg(g_app.sv.segs, n.id) < 3 || std::hypot(n.x-pX, n.z-pZ) > 260.f) continue;
-                int sI=-1, nB=-1; if (!svActiveSwitch(g_app.sv, n.id, sI, nB)) continue;
-                int odd = svGetSw(g_app.sv, n.id) & 1;
-                drawMesh(true, g_cyl, matBox(n.x+2.4f, n.y+0.85f, n.z, 0.12f, 1.7f, 0.12f), 0.32f, 0.34f, 0.38f, 0.4f);
-                drawMesh(true, g_cube, matBox(n.x+2.4f, n.y+1.75f, n.z, 0.54f, 0.54f, 0.54f), odd?1.f:0.18f, odd?0.72f:1.f, 0.18f, 0.5f, 0, 2.1f);
+                auto br = svGetBr(g_app.sv, n.id); int cnt = (int)br.size();
+                if (cnt < 3 || std::hypot(n.x-pX, n.z-pZ) > 260.f) continue;
+                int act = ((svGetSw(g_app.sv, n.id) % cnt) + cnt) % cnt;
+                for (int bi = 0; bi < cnt; ++bi) {
+                    const auto& sgt = g_app.sv.segs[br[bi].s];
+                    int ia = svNFind(g_app.sv.nodes, sgt.a), ib = svNFind(g_app.sv.nodes, sgt.b);
+                    if (ia < 0 || ib < 0) continue;
+                    float cl0 = std::hypot(g_app.sv.nodes[ib].x-g_app.sv.nodes[ia].x, g_app.sv.nodes[ib].z-g_app.sv.nodes[ia].z);
+                    bool isAct = (bi == act);
+                    float dt = std::min(0.45f, (isAct ? 5.6f : 3.4f) / std::max(5.f, cl0));
+                    float tt = (sgt.a == n.id) ? dt : (1.f - dt);
+                    float ax = n.x, az = n.z, fx = 0, fz = 1, cl = 0;
+                    svEvalG(g_app.sv.nodes, g_app.sv.segs, sgt, tt, ax, az, fx, fz, cl);
+                    float dx = ax - n.x, dz = az - n.z, L = std::hypot(dx, dz);
+                    if (L < 0.15f) continue;
+                    float sx = dx/L, sz = dz/L, mx = (n.x+ax)*0.5f, mz = (n.z+az)*0.5f;
+                    if (isAct) {
+                        drawMesh(true, g_cube, matSegBox(mx, n.y+0.54f, mz, sx, sz, 0.36f, 0.16f, L), 0.16f, 1.0f, 0.46f, 0.4f, 0, 2.3f);
+                        drawMesh(true, g_sphere, matBox(ax, n.y+0.70f, az, 0.46f, 0.46f, 0.46f), 0.25f, 1.0f, 0.50f, 0.6f, 0, 2.5f);
+                        drawMesh(true, g_cyl, matBox(n.x-sz*2.5f, n.y+1.0f, n.z+sx*2.5f, 0.12f, 2.0f, 0.12f), 0.32f, 0.34f, 0.38f, 0.4f);
+                        int odd = act & 1;
+                        drawMesh(true, g_cube, matBox(n.x-sz*2.5f, n.y+2.1f, n.z+sx*2.5f, 0.62f, 0.62f, 0.62f), odd?1.f:0.16f, odd?0.74f:1.f, 0.16f, 0.5f, 0, 2.2f);
+                    } else {
+                        drawMesh(true, g_cube, matSegBox(mx, n.y+0.48f, mz, sx, sz, 0.22f, 0.10f, L), 0.96f, 0.22f, 0.20f, 0.35f, 0, 1.6f);
+                    }
+                }
             }
         } else { drawWorld(true, tz); }
         if (g_app.selectedMod >= 0)
