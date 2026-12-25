@@ -1,4 +1,5 @@
 #include "trainz_mod.h"
+#include "trainz_cfg.h"
 static int g_camMode = 0;
 void trainzSetCamMode(int mode) { g_camMode = mode; }
 #include <cstdarg>
@@ -1536,7 +1537,7 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
             int nTop=0; float topS[4][3];
             for(const auto& ci:g_cur.coronas){
                 if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
-                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz+dzF*0.18f; nTop++;
+                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz; nTop++;
                 }
             }
             if(nTop==0){
