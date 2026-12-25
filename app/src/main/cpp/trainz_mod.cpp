@@ -1,4 +1,5 @@
 #include "trainz_mod.h"
+#include "app.h"
 #include <cstdarg>
 #include <android/log.h>
 #include <algorithm>
