@@ -1754,21 +1754,71 @@ void trainzRequestLoad(int traincarIdx) {
         else { g_deferFrames = 1; g_status = "Memuat mod..."; g_curName = g_traincars[traincarIdx].name; }
     }
 }
+static std::string g_consistFile;
+void trainzSetConsistFile(const char* path) { g_consistFile = (path && path[0]) ? path : ""; }
+bool trainzConsistSave(const char* path) {
+    const char* dst = (path && path[0]) ? path : g_consistFile.c_str();
+    if (!dst || !dst[0]) return false;
+    std::FILE* f = std::fopen(dst, "wb");
+    if (!f) return false;
+    std::fprintf(f, "TS64_CONSIST 1\n%d %d\n", g_showConsist ? 1 : 0, g_consistLocked ? 1 : 0);
+    for (int idx : g_consist) {
+        if (idx >= 0 && idx < (int)g_traincars.size()) {
+            std::string nm = g_traincars[idx].name;
+            for (char& ch : nm) if (ch == '\r' || ch == '\n') ch = ' ';
+            std::fprintf(f, "%s\n", nm.c_str());
+        }
+    }
+    std::fclose(f);
+    return true;
+}
+int trainzConsistLoad(const char* path) {
+    const char* src = (path && path[0]) ? path : g_consistFile.c_str();
+    if (!src || !src[0]) return -1;
+    std::FILE* f = std::fopen(src, "rb");
+    if (!f) return -1;
+    char buf[512];
+    if (!std::fgets(buf, sizeof(buf), f) || std::strncmp(buf, "TS64_CONSIST 1", 14) != 0) {
+        std::fclose(f); return -1;
+    }
+    int svShow = 0, svLock = 0;
+    if (std::fgets(buf, sizeof(buf), f)) std::sscanf(buf, "%d %d", &svShow, &svLock);
+    std::vector<int> loaded;
+    while ((int)loaded.size() < 8 && std::fgets(buf, sizeof(buf), f)) {
+        std::string nm(buf);
+        while (!nm.empty() && (nm.back() == '\n' || nm.back() == '\r')) nm.pop_back();
+        if (nm.empty()) continue;
+        int hit = -1;
+        for (size_t i = 0; i < g_traincars.size(); ++i) {
+            if (g_traincars[i].name == nm) { hit = (int)i; break; }
+        }
+        if (hit >= 0) loaded.push_back(hit);
+    }
+    std::fclose(f);
+    if (loaded.empty()) return -1;
+    g_consist = loaded;
+    g_consistLocked = (svLock != 0) && (g_consist.size() > 1);
+    g_showConsist = (svShow != 0) || (g_consist.size() > 1);
+    g_previewIdx = g_consist[0];
+    if (g_traincars[g_consist[0]].isLoco) g_lastLocoIdx = g_consist[0];
+    refreshConsistSum();
+    return g_consist[0];
+}
 void trainzConsistAdd(int traincarIdx) {
     if (traincarIdx < 0 || traincarIdx >= (int)g_traincars.size() || g_consist.size() >= 8) return;
     if (!g_consistLocked) {
         g_consistLocked = true; g_consist.clear();
         if (!g_traincars[traincarIdx].isLoco && g_lastLocoIdx >= 0 && g_lastLocoIdx < (int)g_traincars.size()) g_consist.push_back(g_lastLocoIdx);
     }
-    g_consist.push_back(traincarIdx); g_showConsist = true; refreshConsistSum();
+    g_consist.push_back(traincarIdx); g_showConsist = true; refreshConsistSum(); trainzConsistSave(nullptr);
 }
-void trainzConsistPop() { if (g_consist.size() > 1) g_consist.pop_back(); if (g_consist.size() <= 1) g_consistLocked = false; refreshConsistSum(); }
+void trainzConsistPop() { if (g_consist.size() > 1) g_consist.pop_back(); if (g_consist.size() <= 1) g_consistLocked = false; refreshConsistSum(); trainzConsistSave(nullptr); }
 void trainzConsistReset() {
     g_consistLocked = false; g_showConsist = false; g_consist.clear();
     if (g_previewIdx >= 0 && g_previewIdx < (int)g_traincars.size()) g_consist.push_back(g_previewIdx);
-    refreshConsistSum();
+    refreshConsistSum(); trainzConsistSave(nullptr);
 }
-void trainzToggleConsistView() { g_showConsist = !g_showConsist; }
+void trainzToggleConsistView() { g_showConsist = !g_showConsist; trainzConsistSave(nullptr); }
 bool trainzIsConsistView() { return g_showConsist; }
 int trainzGetConsistCount() { return (int)g_consist.size(); }
 const char* trainzGetConsistSummary() { return g_consistSum.c_str(); }
