@@ -2064,24 +2064,84 @@ const std::vector<SceneryAssetInfo>& sceneryGetAssets() {
     return g_sceneryAssets;
 }
 
+struct ScnMt { std::string name, rel, path; int ac = -1; bool night = false; float px = 0, py = 0, pz = 0; };
+static void scnParseMeshTable(const std::string& cfgPath,
+    const std::unordered_map<std::string, std::string>& byB,
+    const std::unordered_map<std::string, std::string>& byR,
+    std::vector<ScnMt>& out) {
+    FILE* f = std::fopen(cfgPath.c_str(), "r"); if (!f) return;
+    auto tr = [](std::string x) {
+        size_t a = 0, b = x.size();
+        while (a < b && std::isspace((unsigned char)x[a])) ++a;
+        while (b > a && std::isspace((unsigned char)x[b-1])) --b;
+        return x.substr(a, b - a);
+    };
+    char buf[512]; bool waitMT = false, inMT = false; int depth = 0; ScnMt cur;
+    while (std::fgets(buf, sizeof(buf), f)) {
+        std::string t = tr(buf); if (t.empty() || t[0] == ';' || (t.size()>1 && t[0]=='/' && t[1]=='/')) continue;
+        if (t == "}") {
+            if (inMT) {
+                if (depth == 2) { if (!cur.rel.empty()) out.push_back(cur); cur = ScnMt{}; }
+                if (--depth <= 0) inMT = false;
+            }
+            continue;
+        }
+        bool openB = (t.back() == '{');
+        if (!inMT) {
+            std::string h = lowStr(tr(openB ? t.substr(0, t.size()-1) : t));
+            if (h == "mesh-table") { if (openB) { inMT = true; depth = 1; } else waitMT = true; }
+            else if (waitMT && t[0] == '{') { inMT = true; depth = 1; waitMT = false; }
+            else waitMT = false;
+            continue;
+        }
+        if (depth == 1) {
+            std::string nm = lowStr(tr(openB ? t.substr(0, t.size()-1) : t));
+            if (t[0] != '{' && !nm.empty()) cur.name = nm;
+            if (openB || t[0] == '{') ++depth;
+            continue;
+        }
+        if (t[0] == '{' || openB) { ++depth; continue; }
+        if (depth != 2) continue;
+        size_t sp = 0; while (sp < t.size() && !std::isspace((unsigned char)t[sp])) ++sp;
+        std::string k = lowStr(t.substr(0, sp)), v = tr(t.substr(sp));
+        if (v.size() >= 2 && v.front() == '"') { size_t q = v.find('"', 1); if (q != std::string::npos) v = v.substr(1, q-1); }
+        if (k == "mesh") { std::replace(v.begin(), v.end(), '\\', '/'); while (v.size()>=2 && v[0]=='.' && v[1]=='/') v.erase(0,2); cur.rel = v; }
+        else if (k == "auto-create") cur.ac = std::atoi(v.c_str());
+        else if (k == "night-mesh-base") cur.night = true;
+        else if (k == "position") std::sscanf(v.c_str(), "%f , %f , %f", &cur.px, &cur.py, &cur.pz);
+    }
+    std::fclose(f);
+    for (auto& e : out) {
+        std::string lr = lowStr(e.rel); auto it = byR.find(lr);
+        if (it == byR.end()) it = byB.find(lowStr(baseName(lr)));
+        if (it != byR.end() && it != byB.end()) e.path = it->second;
+    }
+}
 static LoadedMod* sceneryEnsureAsset(int idx) {
-    auto it = g_sceneryCache.find(idx);
-    if (it != g_sceneryCache.end()) return &it->second;
+    auto it = g_sceneryCache.find(idx); if (it != g_sceneryCache.end()) return &it->second;
     if (idx < 0 || idx >= (int)g_sceneryAssets.size()) return nullptr;
     const SceneryAssetInfo& info = g_sceneryAssets[idx];
-    std::unordered_map<std::string, std::string> byB, byR;
-    std::vector<std::string> ims;
+    std::unordered_map<std::string, std::string> byB, byR; std::vector<std::string> ims;
     sceneryWalkFiles(info.dir, info.dir, 0, byB, byR, ims);
-    std::unordered_map<std::string, TexInfo> texC;
-    LoadedMod tmp;
-    std::swap(g_cur, tmp);
-    loadImFile(info.imPath, byB, byR, texC, Mat4{}, false, nullptr, nullptr, false, 0.0f, 1.0f, -1, 0);
-    std::swap(g_cur, tmp);
-    tmp.idx = idx;
-    tmp.ready = !tmp.parts.empty();
-    tzFileLog("SCENERY LOAD [%d] %s -> parts=%zu tris=%d tex=%zu", idx, info.name.c_str(), tmp.parts.size(), tmp.tris, tmp.textures.size());
-    auto res = g_sceneryCache.emplace(idx, std::move(tmp));
-    return &res.first->second;
+    std::vector<ScnMt> raw, use; auto ci = byB.find("config.txt");
+    scnParseMeshTable(ci != byB.end() ? ci->second : (info.dir + "/config.txt"), byB, byR, raw);
+    auto okM = [](const ScnMt& e) {
+        if (e.path.empty() || !endsWithCI(e.path, ".im") || e.night) return false;
+        std::string lb = lowStr(baseName(e.path));
+        return e.name.find("shadow")==std::string::npos && e.name.find("night")==std::string::npos &&
+               lb.find("shadow")==std::string::npos && lb.find("night")==std::string::npos;
+    };
+    for (const auto& e : raw) if (okM(e) && e.ac == 1) use.push_back(e);
+    if (use.empty()) for (const auto& e : raw) if (okM(e) && e.ac != 0) use.push_back(e);
+    std::unordered_map<std::string, TexInfo> texC; LoadedMod tmp; std::swap(g_cur, tmp);
+    for (const auto& e : use) {
+        Mat4 wt{}; wt.m[12] = e.px; wt.m[13] = e.py; wt.m[14] = e.pz;
+        loadImFile(e.path, byB, byR, texC, wt, false, nullptr, nullptr, false, 0.0f, 1.0f, -1, 0);
+    }
+    if (tmp.parts.empty()) loadImFile(info.imPath, byB, byR, texC, Mat4{}, false, nullptr, nullptr, false, 0.0f, 1.0f, -1, 0);
+    std::swap(g_cur, tmp); tmp.idx = idx; tmp.ready = !tmp.parts.empty();
+    tzFileLog("SCENERY LOAD [%d] %s (mt=%zu) -> parts=%zu tris=%d tex=%zu", idx, info.name.c_str(), use.size(), tmp.parts.size(), tmp.tris, tmp.textures.size());
+    auto res = g_sceneryCache.emplace(idx, std::move(tmp)); return &res.first->second;
 }
 
 static void buildSceneryModel(float mod[16], const MeshPart& pt, const SceneryInstDraw& ins) {
