@@ -151,7 +151,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  ·  v0.9.0a", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  ·  v0.9.0b", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[3] = {"RUTE", "RAILYARD", "OPTIONS"};
     const char* subs[3] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Anti-aliasing, shadow & FPS"};
@@ -619,7 +619,7 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
         } else if (i0 >= 0 && g_camPid1 == -1) {
             float dx = xs[i0] - g_camX0, dy = ys[i0] - g_camY0; g_camX0 = xs[i0]; g_camY0 = ys[i0];
             if (g_app.screen == SCR_RAILYARD) { g_app.ryYaw -= dx*0.006f; g_app.ryPitch = std::clamp(g_app.ryPitch + dy*0.004f, 0.04f, 1.15f); }
-            else if (g_app.camMode == 1) { g_app.cabYaw = std::clamp(g_app.cabYaw - dx*0.0035f, -3.14f, 3.14f); g_app.cabPitch = std::clamp(g_app.cabPitch - dy*0.003f, -0.35f, 0.35f); }
+            else if (g_app.camMode == 1) { g_app.cabYaw = g_app.cabYaw - dx*0.0035f; g_app.cabPitch = std::clamp(g_app.cabPitch - dy*0.003f, -1.48f, 1.48f); }
             else { g_app.yaw -= dx*0.006f; g_app.pitch = std::clamp(g_app.pitch + dy*0.005f, 0.06f, 1.35f); }
         }
         return;

@@ -73,6 +73,7 @@ precision highp float;
 uniform vec3 uBaseColor, uSunDir, uCamPos, uSunCol, uFogCol;
 uniform float uSmoothness, uEmissive, uFogDensity;
 uniform int uPattern, uShadowMode, uStudioMode;
+uniform int uHLOn; uniform vec3 uHLPos, uHLDir;
 uniform highp sampler2D uShadowMap;
 in vec3 vWorldPos, vNormal; in vec4 vLightSpacePos; out vec4 fragColor;
 
@@ -128,6 +129,17 @@ void main() {
     vec3 diff = albedo * sunCol * ndotl * (1.0 - sh * (uStudioMode == 1 ? 0.55 : 1.0));
     float spec = pow(max(dot(N, H), 0.0001), mix(10.0, 96.0, uSmoothness)) * mix(0.03, 0.55, uSmoothness);
     vec3 col = amb + diff + sunCol * spec * ndotl * (1.0 - sh) + albedo * uEmissive;
+    if (uHLOn == 1 && uStudioMode == 0) {
+        vec3 toF = vWorldPos - uHLPos; float hd = length(toF);
+        if (hd > 0.5 && hd < 130.0) {
+            vec3 hDir = toF / hd;
+            float cone = smoothstep(0.84, 0.985, dot(hDir, normalize(uHLDir)));
+            float att = clamp(1.0 - hd / 130.0, 0.0, 1.0); att = att * att * (2.2 / (1.0 + 0.012 * hd));
+            float nlH = max(dot(N, -hDir), 0.22);
+            col += albedo * vec3(1.0, 0.90, 0.66) * (cone * att * nlH * 3.2);
+            col += vec3(1.0, 0.92, 0.72) * (cone * att * pow(max(dot(N, normalize(-hDir + V)), 0.0), 32.0) * uSmoothness * 1.5);
+        }
+    }
     if (uStudioMode == 0) {
         float fog = clamp(1.0 - exp(-length(uCamPos - vWorldPos) * uFogDensity), 0.0, 1.0);
         col = mix(col, toLin(uFogCol), fog);
@@ -352,11 +364,14 @@ int poles = hi ? 6 : 4;
         float h1 = std::fmod(std::abs(std::sin(idx * 12.9898f) * 43758.5453f), 1.0f);
         float h2 = std::fmod(std::abs(std::sin(idx * 78.233f) * 24634.6345f), 1.0f);
         float lx = -8.5f - h1 * 8.0f, rx = 8.5f + h2 * 9.0f;
-        drawMesh(mp, g_cyl, matBox(lx, 2.2f, wz, 0.50f, 4.4f, 0.50f), 0.32f, 0.23f, 0.16f, 0.06f);
-        drawMesh(mp, g_sphere, matBox(lx, 5.3f + h2 * 0.6f, wz, 4.1f, 3.6f, 4.1f), 0.18f, 0.32f, 0.15f, 0.08f);
-        drawMesh(mp, g_cyl, matBox(rx, 2.0f, wz + 14.0f, 0.48f, 4.0f, 0.48f), 0.30f, 0.22f, 0.15f, 0.06f);
-        drawMesh(mp, g_cone, matBox(rx, 4.6f, wz + 14.0f, 3.8f, 4.2f, 3.8f), 0.16f, 0.30f, 0.14f, 0.08f);
-        drawMesh(mp, g_cone, matBox(rx, 6.2f, wz + 14.0f, 2.9f, 3.4f, 2.9f), 0.20f, 0.36f, 0.17f, 0.08f);
+        drawMesh(mp, g_cyl, matBox(lx, 2.3f, wz, 0.44f, 4.6f, 0.44f), 0.28f, 0.20f, 0.14f, 0.05f);
+        drawMesh(mp, g_cone, matBox(lx, 4.4f, wz, 4.4f, 3.0f, 4.4f), 0.14f, 0.27f, 0.12f, 0.06f);
+        drawMesh(mp, g_cone, matBox(lx, 5.9f+h2*0.4f, wz, 3.4f, 2.8f, 3.4f), 0.17f, 0.31f, 0.14f, 0.06f);
+        drawMesh(mp, g_cone, matBox(lx, 7.2f+h2*0.5f, wz, 2.3f, 2.4f, 2.3f), 0.20f, 0.35f, 0.16f, 0.06f);
+        drawMesh(mp, g_cyl, matBox(rx, 2.1f, wz+14.0f, 0.42f, 4.2f, 0.42f), 0.27f, 0.19f, 0.13f, 0.05f);
+        drawMesh(mp, g_cone, matBox(rx, 4.1f, wz+14.0f, 4.0f, 3.4f, 4.0f), 0.13f, 0.26f, 0.12f, 0.06f);
+        drawMesh(mp, g_cone, matBox(rx, 5.8f, wz+14.0f, 3.0f, 3.0f, 3.0f), 0.17f, 0.32f, 0.15f, 0.06f);
+        drawMesh(mp, g_cone, matBox(rx, 7.1f, wz+14.0f, 2.0f, 2.4f, 2.0f), 0.21f, 0.37f, 0.17f, 0.06f);
     }
 
     float sb = std::floor(tz / 400.0f) * 400.0f;
@@ -456,9 +471,11 @@ void stepPhysics(float dt) {
     float bcT = std::min(g_app.mrPsi, std::max(std::clamp((90.0f - g_app.tpPsi) * 1.65f, 0.0f, 64.0f), ind * 0.65f));
     g_app.bcPsi = (g_app.bcPsi < bcT) ? std::min(bcT, g_app.bcPsi + 28.0f * dt) : std::max(bcT, g_app.bcPsi - 22.0f * dt);
     float maxMps = kTrains[g_app.selectedTrain].maxKmh / 3.6f, absV = std::abs(g_app.speedMps);
-    float trac = (rev != 0 && thr > 0 && dyn == 0) ? rev * (thr / 8.0f) * 1.25f * std::clamp(1.0f - absV / (maxMps + 4.0f), 0.12f, 1.0f) : 0.0f;
-    float drag = 0.03f + 0.0011f * absV * absV;
-    float brk = (g_app.bcPsi / 64.0f) * 1.75f + (ind / 100.0f) * 0.70f + (dyn > 0 && absV > 0.25f ? (dyn / 8.0f) * 0.95f * std::clamp(absV / 4.0f, 0.2f, 1.0f) : 0.0f);
+    float eMax=0, eAcc=1.25f, eDec=1.0f, eDrag=0.0011f;
+    if (g_app.selectedMod >= 0 && trainzGetEngineSpec(eMax, eAcc, eDec, eDrag)) maxMps = eMax;
+    float trac = (rev != 0 && thr > 0 && dyn == 0) ? rev * (thr / 8.0f) * eAcc * std::clamp(1.0f - absV / (maxMps + 4.0f), 0.12f, 1.0f) : 0.0f;
+    float drag = 0.03f + eDrag * absV * absV;
+    float brk = ((g_app.bcPsi / 64.0f) * 1.75f + (ind / 100.0f) * 0.70f) * eDec + (dyn > 0 && absV > 0.25f ? (dyn / 8.0f) * 0.95f * std::clamp(absV / 4.0f, 0.2f, 1.0f) : 0.0f);
     if (absV < 0.08f && std::abs(trac) <= brk + drag) g_app.speedMps = 0.0f;
     else {
         float dir = (absV >= 0.08f) ? (g_app.speedMps > 0 ? 1.0f : -1.0f) : (trac > 0 ? 1.0f : -1.0f);
@@ -470,6 +487,7 @@ void stepPhysics(float dt) {
     g_app.distMeters += g_app.speedMps * dt;
     g_app.loadVal = (dyn > 0) ? dyn * 65.0f : ((rev != 0 && thr > 0) ? thr * 100.0f * std::clamp(1.0f - absV / 32.0f, 0.35f, 1.0f) : 0.0f);
 }
+static GLint uHLOn=-1, uHLPos=-1, uHLDir=-1;
 void sceneInit() {
     glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glCullFace(GL_BACK);
     buildMeshes(); glGenVertexArrays(1, &g_skyVao); glGenVertexArrays(1, &g_postVao);
@@ -483,7 +501,7 @@ void sceneInit() {
     uCam = glGetUniformLocation(g_mainProg, "uCamPos"); uSmooth = glGetUniformLocation(g_mainProg, "uSmoothness");
     uPat = glGetUniformLocation(g_mainProg, "uPattern"); uEm = glGetUniformLocation(g_mainProg, "uEmissive");
     uFogD = glGetUniformLocation(g_mainProg, "uFogDensity"); uShMode = glGetUniformLocation(g_mainProg, "uShadowMode");
-    uStudio = glGetUniformLocation(g_mainProg, "uStudioMode"); uShMap = glGetUniformLocation(g_mainProg, "uShadowMap"); uSunCol = glGetUniformLocation(g_mainProg, "uSunCol"); uFogCol = glGetUniformLocation(g_mainProg, "uFogCol");
+    uStudio = glGetUniformLocation(g_mainProg, "uStudioMode"); uShMap = glGetUniformLocation(g_mainProg, "uShadowMap"); uSunCol = glGetUniformLocation(g_mainProg, "uSunCol"); uFogCol = glGetUniformLocation(g_mainProg, "uFogCol"); uHLOn=glGetUniformLocation(g_mainProg,"uHLOn"); uHLPos=glGetUniformLocation(g_mainProg,"uHLPos"); uHLDir=glGetUniformLocation(g_mainProg,"uHLDir");
     g_postProg = linkProgram(kPostVS, kPostFS); uPostTex = glGetUniformLocation(g_postProg, "uSceneTex");
     uPostInv = glGetUniformLocation(g_postProg, "uInvRes"); uPostFxaa = glGetUniformLocation(g_postProg, "uFxaa");
     g_curShadowSize = -1; g_curRw = -1;
@@ -539,15 +557,14 @@ void sceneRenderFrame(float dt) {
         if (g_app.selectedMod >= 0 && trainzGetCabCam(cp, cy, cpt)) {
             camPos = {cp[0], cp[1], cp[2] + tz};
             float yw = cy + g_app.cabYaw;
-            float pt = std::clamp(cpt + g_app.cabPitch, -1.25f, 1.25f);
+            float pt = std::clamp(cpt + g_app.cabPitch, -1.48f, 1.48f);
             target = {camPos.x + std::sin(yw) * std::cos(pt) * 40.0f,
                       camPos.y + std::sin(pt) * 40.0f,
                       camPos.z - std::cos(yw) * std::cos(pt) * 40.0f};
         } else {
             camPos = {0.0f, 2.95f, tz - 8.65f};
-            target = {camPos.x + std::sin(g_app.cabYaw) * 40.0f,
-                      camPos.y + std::sin(g_app.cabPitch) * 40.0f,
-                      camPos.z - 40.0f};
+            float yw=g_app.cabYaw, pt=std::clamp(g_app.cabPitch,-1.48f,1.48f);
+            target = {camPos.x + std::sin(yw)*std::cos(pt)*40.0f, camPos.y + std::sin(pt)*40.0f, camPos.z - std::cos(yw)*std::cos(pt)*40.0f};
         }
     } else if (g_app.camMode == 2) {
         target = {0.0f, 2.2f, tz}; camPos = {10.5f, 2.2f, tz - 22.0f};
@@ -558,7 +575,7 @@ void sceneRenderFrame(float dt) {
                   target.z + g_app.dist * std::cos(g_app.pitch) * std::cos(g_app.yaw)};
     }
     Vec3 camFwd = vNorm(vSub(target, camPos)), camRight = vNorm(vCross(camFwd, {0,1,0})), camUp = vCross(camRight, camFwd);
-    float fovRad = 48.0f * (3.14159265f / 180.0f), aspect = static_cast<float>(g_app.width) / static_cast<float>(g_app.height);
+    float fovRad = ((g_app.camMode==1&&driveView)?65.0f:48.0f) * (3.14159265f / 180.0f), aspect = static_cast<float>(g_app.width) / static_cast<float>(g_app.height);
     Mat4 vp = matMul(matPerspective(fovRad, aspect, 0.2f, 380.0f), matLookAt(camPos, target, {0,1,0}));
 
     if (!studio) {
@@ -576,6 +593,7 @@ void sceneRenderFrame(float dt) {
     glUniform1f(uFogD, fogD); glUniform1i(uShMode, g_app.cfg.shadowQ); glUniform1i(uStudio, studio ? 1 : 0);
     glUniform3f(uSunCol, rt.sunCol[0], rt.sunCol[1], rt.sunCol[2]); glUniform3f(uFogCol, rt.skyHor[0], rt.skyHor[1], rt.skyHor[2]);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, g_shadowTex); glUniform1i(uShMap, 0);
+    bool hlFwd=(g_app.leverVal[0]!=0); glUniform1i(uHLOn,(!studio&&g_app.headlightOn)?1:0); glUniform3f(uHLPos,0.0f,2.85f,tz+(hlFwd?-6.2f:6.2f)); glUniform3f(uHLDir,0.0f,-0.08f,hlFwd?-1.0f:1.0f);
     if (studio) {
         dBox(true, 0, -0.02f, 0, 80.0f, 0.04f, 80.0f, 1, 1, 1, 0.0f, 3);
         { if (g_app.selectedMod >= 0) trainzDrawMain(g_mainProg, vp.m, lightSpace.m, &sunDir.x, rt.sunCol, rt.skyHor, fogD, g_app.cfg.shadowQ, true, -0.38f, 0.0f); else drawTrain(true, 0.0f, -0.38f, g_app.selectedTrain); }
