@@ -15,6 +15,7 @@ struct TrainzModInfo {
 
 void trainzSetJni(JNIEnv* env, jclass mainActivityCls);
 void trainzOnContextLost();
+void trainzSetCamMode(int mode);
 void trainzSetEnv(JNIEnv* env);
 void trainzScanAll();
 const std::vector<TrainzModInfo>& trainzGetMods();

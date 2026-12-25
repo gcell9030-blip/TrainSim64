@@ -95,6 +95,7 @@ JNIEXPORT void JNICALL Java_dev_trainsim64_MainActivity_nativeRender(JNIEnv* env
     auto now = std::chrono::steady_clock::now();
     float dt = std::min(0.05f, std::chrono::duration<float>(now - g_lastFrame).count());
     g_lastFrame = now;
+    trainzSetCamMode(g_app.camMode);
     trainzSetSimState(dt,g_app.headlightOn,g_app.leverVal[0],g_app.leverVal[1],g_app.leverVal[2],g_app.leverVal[3],g_app.leverVal[4]*5,g_app.speedMps,g_app.mrPsi,g_app.eqPsi,g_app.tpPsi,g_app.bcPsi,g_app.hornFlash>0.05f,g_app.screen==SCR_DRIVE);
     if (g_app.screen == SCR_LOADING) {
         if (g_app.loadStep == 0) {
