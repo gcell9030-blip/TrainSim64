@@ -38,6 +38,9 @@ int trainzGetCabCamCount();
 int trainzGetCabCamIdx();
 bool trainzCycleCabCam();
 bool trainzGetCabCam(float outPos3[3], float& outYaw, float& outPitch);
+struct TrainzPose { float x=0, y=0, z=0, fx=0, fz=-1; };
+void trainzSetPose(bool on, float x, float y, float z, float fx, float fz);
+void trainzSetCarPoseFn(bool (*fn)(float zOff, TrainzPose& out));
 void trainzDrawShadow(GLint uShLS, GLint uShModel, const float* ls16, float yOff, float tz);
 void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
     const float* sunDir3, const float* sunCol3, const float* fogCol3,

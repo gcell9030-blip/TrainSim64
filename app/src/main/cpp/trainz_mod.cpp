@@ -1552,6 +1552,15 @@ void ensureLoaded() {
     tzFileLog("ORIENT flip180=%d | CAMS=%d def=%d | attMiss=%d", g_cur.flip180?1:0, (int)g_cur.cabCams.size(), g_cur.cabCamIdx, meshSkipped);
     tzFileLog("LOAD done: %s", buf);
 }
+static bool g_poseOn = false;
+static TrainzPose g_pose{};
+static bool (*g_carPoseFn)(float, TrainzPose&) = nullptr;
+void trainzSetPose(bool on, float x, float y, float z, float fx, float fz) {
+    float l = std::hypot(fx, fz);
+    g_poseOn = on && (l > 1e-5f);
+    if (g_poseOn) g_pose = {x, y, z, fx / l, fz / l};
+}
+void trainzSetCarPoseFn(bool (*fn)(float, TrainzPose&)) { g_carPoseFn = fn; }
 void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
     Mat4 gxf = pt.glXf;
     if (pt.kinIdx >= 0 && pt.kinIdx < (int)g_cur.kins.size()) {
@@ -1563,7 +1572,17 @@ void buildModel(float m[16], const MeshPart& pt, float yOff, float tz) {
         gxf = m4Mul(gxf, m4RotX((tz * (g_cur.flip180 ? -1.0f : 1.0f)) / pt.wheelRadius * pt.wheelDir));
     const float* g = gxf.m; std::memcpy(m, g, 64);
     if (g_cur.flip180) { m[0]=-g[0]; m[2]=-g[2]; m[4]=-g[4]; m[6]=-g[6]; m[8]=-g[8]; m[10]=-g[10]; m[12]=-g[12]; m[14]=-g[14]; }
-    m[13] += pt.tyExtra + 0.38f + yOff; m[14] += tz;
+    if (g_poseOn) {
+        float rx=-g_pose.fz, rz=g_pose.fx, bx=-g_pose.fx, bz=-g_pose.fz;
+        for (int c=0; c<3; ++c) {
+            float vx=m[c*4+0], vz=m[c*4+2];
+            m[c*4+0]=rx*vx+bx*vz; m[c*4+2]=rz*vx+bz*vz;
+        }
+        float vx=m[12], vz=m[14];
+        m[12]=rx*vx+bx*vz+g_pose.x;
+        m[13]+=pt.tyExtra+0.38f+yOff+g_pose.y;
+        m[14]=rz*vx+bz*vz+g_pose.z;
+    } else { m[13] += pt.tyExtra + 0.38f + yOff; m[14] += tz; }
 }
 void scanRoot(const char* rootDir) {
     DIR* d = opendir(rootDir); if (!d) return; g_activeDir = rootDir;
@@ -1931,8 +1950,9 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
     glActiveTexture(GL_TEXTURE0); glUseProgram(mainProg);
 }
 void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16, const float* sunDir3, const float* sunCol3, const float* fogCol3, float fogD, int shadowMode, bool studio, float yOff, float tz) {
+    bool svPO = g_poseOn; TrainzPose svP = g_pose; if (studio) g_poseOn = false;
     std::vector<int> list = buildDrawList(studio);
-    if (list.empty()) { trainzDrawMainOne(mainProg, vp16, ls16, sunDir3, sunCol3, fogCol3, fogD, shadowMode, studio, yOff, tz); return; }
+    if (list.empty()) { trainzDrawMainOne(mainProg, vp16, ls16, sunDir3, sunCol3, fogCol3, fogD, shadowMode, studio, yOff, tz); g_poseOn=svPO; g_pose=svP; return; }
     prepConsistFrame(list, studio);
     std::vector<float> oz; float zc=0.0f; computeOffsets(list, oz, zc);
     float baseTz = (studio && list.size()>1) ? (tz-zc) : tz;
@@ -1940,11 +1960,12 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16, const
     for (size_t i=0; i<list.size(); ++i) {
         auto it=g_modCache.find(list[i]); if(it==g_modCache.end()||!it->second.ready) continue;
         g_sim.headlightOn=(i==0)?svHL:false; g_sim.dt=(i==0)?svDt:0.0f;
+        TrainzPose cp=svP; if(!studio&&svPO&&g_carPoseFn) g_carPoseFn(oz[i]-oz[0], cp); g_pose=cp;
         std::swap(g_cur, it->second);
         trainzDrawMainOne(mainProg, vp16, ls16, sunDir3, sunCol3, fogCol3, fogD, shadowMode, studio, yOff, baseTz+oz[i]);
         std::swap(g_cur, it->second);
     }
-    g_inConsistDraw=false; g_sim.headlightOn=svHL; g_sim.dt=0.0f; restoreCur(list[0]);
+    g_poseOn=svPO; g_pose=svP; g_inConsistDraw=false; g_sim.headlightOn=svHL; g_sim.dt=0.0f; restoreCur(list[0]);
 }
 
 int trainzGetCabCamCount() { return g_cur.ready ? (int)g_cur.cabCams.size() : 0; }
