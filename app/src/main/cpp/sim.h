@@ -166,14 +166,6 @@ inline void svPushUndo(SurveyorState& sv){if(sv.undoStack.size()>=25)sv.undoStac
 inline bool svPopUndo(SurveyorState& sv){if(sv.undoStack.empty())return false;auto sn=std::move(sv.undoStack.back());sv.undoStack.pop_back();sv.nodes=std::move(sn.nodes);sv.spNodes=std::move(sn.spNodes);sv.segs=std::move(sn.segs);sv.spSegs=std::move(sn.spSegs);sv.nextId=sn.nextId;sv.spNextId=sn.spNextId;sv.selNode=sn.selNode;sv.selSeg=sn.selSeg;sv.spSelNode=sn.spSelNode;sv.spSelSeg=sn.spSelSeg;sv.dragging=false;sv.dirty=true;return true;}
 inline void svDeleteNode(SurveyorState& sv,int id){svDelN(sv.nodes,sv.segs,id);if(sv.selNode==id)sv.selNode=-1;sv.selSeg=-1;sv.dirty=true;}
 inline void svDeleteSegIdx(SurveyorState& sv,int i){if(i>=0&&i<(int)sv.segs.size()){sv.segs.erase(sv.segs.begin()+i);sv.selSeg=-1;sv.dirty=true;}}
-inline void svDeleteSegIdx(SurveyorState& sv, int idx) {
-    if (idx < 0 || idx >= (int)sv.segs.size()) return;
-    sv.segs.erase(sv.segs.begin() + idx); sv.selSeg = -1; sv.dirty = true;
-}
-inline void svDeleteSegIdx(SurveyorState& sv, int idx) {
-    if (idx < 0 || idx >= (int)sv.segs.size()) return;
-    sv.segs.erase(sv.segs.begin() + idx); sv.selSeg = -1; sv.dirty = true;
-}
 struct Settings {
 int aaMode = 1;      // 0=OFF, 1=FXAA, 2=MSAA 4X
 int shadowQ = 3;     // 0=OFF, 1=512, 2=1024, 3=2048
