@@ -65,6 +65,8 @@ static TzSimState g_sim;
 static bool g_hasEngSpec=false; static float g_engMaxMps=34.4f, g_engAccel=1.25f, g_engDecel=1.0f, g_engDrag=0.0011f;
 static GLuint g_fxProg=0, g_fxVao=0, g_fxVbo=0;
 static GLint uFxVP=-1, uFxPos=-1, uFxR=-1, uFxU=-1, uFxSz=-1, uFxCol=-1, uFxTex=-1, uFxHasTex=-1, uFxAdd=-1;
+static GLuint g_bmProg=0, g_bmVao=0, g_bmVbo=0; static int g_bmCnt=0;
+static GLint uBmVP=-1, uBmOri=-1, uBmR=-1, uBmU=-1, uBmD=-1, uBmP=-1, uBmCol=-1, uBmCam=-1;
 struct LoadedMod {
     std::vector<KinAnim> kins; std::vector<CoronaInst> coronas; std::vector<SmokeEmit> smokeEmitters; std::vector<SmokePuff> smokePuffs;
     bool flip180 = true;
@@ -849,6 +851,53 @@ void main(){
         glEnableVertexAttribArray(0); glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,8,(void*)0);
         glBindVertexArray(0);
     }
+
+    if (!g_bmProg) {
+        static const char* bvs = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec3 aC;
+uniform mat4 uVP; uniform vec3 uOri, uR, uU, uD; uniform vec4 uP;
+out vec3 vWP, vWN; out float vT;
+void main(){
+    float t=aC.z, r=mix(uP.x,uP.y,t);
+    vWP=uOri+(uR*aC.x+uU*aC.y)*r+uD*(t*uP.z);
+    vWN=normalize((uR*aC.x+uU*aC.y)-uD*uP.w);
+    vT=t; gl_Position=uVP*vec4(vWP,1.0);
+})";
+        static const char* bfs = R"(#version 300 es
+precision highp float;
+in vec3 vWP, vWN; in float vT;
+uniform vec3 uCam; uniform vec4 uCol;
+out vec4 fragColor;
+void main(){
+    float edge=pow(abs(dot(normalize(vWN),normalize(uCam-vWP))),1.7);
+    float dF=pow(clamp(1.0-vT,0.0,1.0),1.55), nF=smoothstep(0.0,0.04,vT);
+    vec3 c=mix(vec3(1.0,0.96,0.86),uCol.rgb,clamp(vT*2.0,0.0,1.0));
+    float a=edge*dF*nF*uCol.a; if(a<0.004) discard;
+    fragColor=vec4(c*1.2,a);
+})";
+        GLuint v=compileSh(GL_VERTEX_SHADER,bvs), f=compileSh(GL_FRAGMENT_SHADER,bfs);
+        g_bmProg=glCreateProgram(); glAttachShader(g_bmProg,v); glAttachShader(g_bmProg,f); glLinkProgram(g_bmProg);
+        glDeleteShader(v); glDeleteShader(f);
+        uBmVP=glGetUniformLocation(g_bmProg,"uVP"); uBmOri=glGetUniformLocation(g_bmProg,"uOri");
+        uBmR=glGetUniformLocation(g_bmProg,"uR"); uBmU=glGetUniformLocation(g_bmProg,"uU");
+        uBmD=glGetUniformLocation(g_bmProg,"uD"); uBmP=glGetUniformLocation(g_bmProg,"uP");
+        uBmCol=glGetUniformLocation(g_bmProg,"uCol"); uBmCam=glGetUniformLocation(g_bmProg,"uCam");
+        std::vector<float> cv; const int seg=24, rings=4;
+        for(int ri=0;ri<rings;++ri){ float t0=(float)ri/rings, t1=(float)(ri+1)/rings;
+            for(int i=0;i<seg;++i){ float a0=6.2831853f*i/seg, a1=6.2831853f*(i+1)/seg;
+                float c0=std::cos(a0),s0=std::sin(a0),c1=std::cos(a1),s1=std::sin(a1);
+                float tr[18]={c0,s0,t0,c1,s1,t0,c1,s1,t1,c0,s0,t0,c1,s1,t1,c0,s0,t1};
+                cv.insert(cv.end(),tr,tr+18);
+            }
+        }
+        g_bmCnt=(int)(cv.size()/3);
+        glGenVertexArrays(1,&g_bmVao); glGenBuffers(1,&g_bmVbo);
+        glBindVertexArray(g_bmVao); glBindBuffer(GL_ARRAY_BUFFER,g_bmVbo);
+        glBufferData(GL_ARRAY_BUFFER,cv.size()*4,cv.data(),GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,12,(void*)0);
+        glBindVertexArray(0);
+    }
 }
 void ensureLoaded() {
     if (g_wantIdx < 0 || g_wantIdx >= (int)g_traincars.size()) return;
@@ -1064,6 +1113,7 @@ void ensureLoaded() {
         if(!added){ SmokeEmit em; em.pos[0]=0;em.pos[1]=4.15f;em.pos[2]=-1.8f; if(stx.ok){em.texId=stx.id;em.hasTex=true;} g_cur.smokeEmitters.push_back(em); }
     }
     tzFileLog("FX v0.9.0a | kins=%d | coronas=%d | smokeEmit=%d",(int)g_cur.kins.size(),(int)g_cur.coronas.size(),(int)g_cur.smokeEmitters.size());
+    for(size_t ci=0;ci<g_cur.coronas.size()&&ci<12;++ci){ const auto& cr=g_cur.coronas[ci]; tzFileLog("COR#%d pos=%.2f,%.2f,%.2f sz=%.2f f=%d sb=%d tx=%d",(int)ci,cr.pos[0],cr.pos[1],cr.pos[2],cr.size,cr.isFront?1:0,cr.isSemboyan?1:0,cr.hasTex?1:0); }
     g_hasEngSpec=false; float mKg=84000.0f, eMax=0.0f, eAcc=0.0f, eDec=0.0f, eDrg=0.0011f;
     auto rdKeyVal=[](const std::string& p,const char* want,float& out)->bool{
         std::ifstream f(p); if(!f) return false; std::string l;
@@ -1236,7 +1286,7 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
             pf.pos[0]+=pf.vel[0]*fxDt; pf.pos[1]+=pf.vel[1]*fxDt; pf.pos[2]+=pf.vel[2]*fxDt; pf.vel[1]*=(1.0f-fxDt*0.45f); ++i;
         }
     }
-    if(g_fxProg&&((!studio&&!g_cur.smokePuffs.empty())||(g_sim.headlightOn&&!g_cur.coronas.empty()))){
+    if(g_fxProg&&((!studio&&!g_cur.smokePuffs.empty())||g_sim.headlightOn)){
         auto vl=[](float x,float y,float z){ float l=std::sqrt(x*x+y*y+z*z); return l>1e-5f?l:1.0f; };
         float rl=vl(vp16[0],vp16[4],vp16[8]), ul=vl(vp16[1],vp16[5],vp16[9]);
         float cR[3]={vp16[0]/rl,vp16[4]/rl,vp16[8]/rl}, cU[3]={vp16[1]/ul,vp16[5]/ul,vp16[9]/ul};
@@ -1258,6 +1308,43 @@ void trainzDrawMain(GLuint mainProg, const float* vp16, const float* ls16,
                 glUniform3fv(uFxPos,1,wp); glUniform1f(uFxSz,ci.size); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo);
                 glUniform1i(uFxHasTex,ci.hasTex?1:0); glBindTexture(GL_TEXTURE_2D,ci.hasTex?ci.texId:0); glDrawArrays(GL_TRIANGLES,0,6);
                 if(!ci.isSemboyan&&bo>0.4f){ glUniform1f(uFxSz,ci.size*2.6f); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo*0.38f); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0); glDrawArrays(GL_TRIANGLES,0,6); }
+            }
+        }
+        if(g_sim.headlightOn){
+            bool hlFwd=(g_sim.rev!=0); float dzF=hlFwd?-1.0f:1.0f;
+            float topL[2][3]={{-0.16f,3.24f,dzF*4.75f},{0.16f,3.24f,dzF*4.75f}};
+            int nTop=0; float topS[4][3];
+            for(const auto& ci:g_cur.coronas){
+                if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
+                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz+dzF*0.26f; nTop++;
+                }
+            }
+            if(nTop==0){
+                for(int k=0;k<2;++k){
+                    topS[k][0]=topL[k][0]; topS[k][1]=topL[k][1]+0.38f+yOff; topS[k][2]=topL[k][2]+tz;
+                    float dx=cam[0]-topS[k][0],dy=cam[1]-topS[k][1],dz=cam[2]-topS[k][2],d2=dx*dx+dy*dy+dz*dz;
+                    if(d2>0.4f&&(dz*dzF)/std::sqrt(d2)>-0.30f){
+                        float dl=std::sqrt(d2), px[3]={topS[k][0]+dx/dl*0.20f,topS[k][1]+dy/dl*0.12f,topS[k][2]+dz/dl*0.22f};
+                        glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUniform1i(uFxAdd,1); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0);
+                        glUniform3fv(uFxPos,1,px); glUniform1f(uFxSz,0.85f); glUniform4f(uFxCol,1.0f,0.92f,0.68f,0.95f); glDrawArrays(GL_TRIANGLES,0,6);
+                        glUniform1f(uFxSz,2.4f); glUniform4f(uFxCol,1.0f,0.84f,0.50f,0.36f); glDrawArrays(GL_TRIANGLES,0,6);
+                    }
+                }
+                nTop=2;
+            }
+            if(!studio&&g_bmProg&&g_bmCnt>0){
+                float cx=0,cy=0,cz=0; for(int k=0;k<nTop;++k){ cx+=topS[k][0]; cy+=topS[k][1]; cz+=topS[k][2]; }
+                cx/=nTop; cy/=nTop; cz/=nTop;
+                float dyB=-0.11f, dlB=std::sqrt(1.0f+dyB*dyB), bD[3]={0.0f,dyB/dlB,dzF/dlB};
+                float bR[3]={-dzF,0.0f,0.0f}, bU[3]={0.0f,dzF*bD[2],-dzF*bD[1]};
+                float ori[3]={cx,cy,cz+dzF*0.18f};
+                glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUseProgram(g_bmProg); glBindVertexArray(g_bmVao);
+                glUniformMatrix4fv(uBmVP,1,GL_FALSE,vp16); glUniform3fv(uBmCam,1,cam);
+                glUniform3fv(uBmOri,1,ori); glUniform3fv(uBmR,1,bR); glUniform3fv(uBmU,1,bU); glUniform3fv(uBmD,1,bD);
+                glUniform4f(uBmP,0.26f,3.2f,28.0f,(3.2f-0.26f)/28.0f);
+                glUniform4f(uBmCol,1.0f,0.86f,0.54f,0.34f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
+                glUniform4f(uBmP,0.44f,6.2f,36.0f,(6.2f-0.44f)/36.0f);
+                glUniform4f(uBmCol,1.0f,0.82f,0.48f,0.19f); glDrawArrays(GL_TRIANGLES,0,g_bmCnt);
             }
         }
         glDepthMask(GL_TRUE); glDisable(GL_BLEND);
