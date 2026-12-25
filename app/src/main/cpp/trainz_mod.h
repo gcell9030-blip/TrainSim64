@@ -6,6 +6,10 @@
 
 struct TrainzModInfo {
     std::string dir, name, kuid, kind, meshFile, imStatus, hornKuid, engKuid, interiorKuid;
+    std::string engSpecKuid, catClass;
+    bool isLoco = false;
+    int engineTag = -1;
+    float massKg = 0.0f;
     int texTxtCount = 0, imgCount = 0;
 };
 

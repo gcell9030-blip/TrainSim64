@@ -151,7 +151,7 @@ void drawMainMenu(const Metrics& m) {
 
     uiText("TRAINSIM", 26*u, 40*u, 24*u, 0, true, 0.95f, 0.97f, 1.0f, 1.0f);
     uiText("64", 155*u, 40*u, 24*u, 0, true, 0.30f, 0.74f, 1.0f, 1.0f);
-    uiText("SIMULATOR KERETA  ·  v0.9.1b", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
+    uiText("SIMULATOR KERETA  ·  v0.9.2a", 26*u, 61*u, 9.5f*u, 0, false, 0.74f, 0.80f, 0.88f, 0.85f, false);
 
     const char* titles[3] = {"RUTE", "RAILYARD", "OPTIONS"};
     const char* subs[3] = {"Pilih jalur & mulai jalan", "Daftar & galeri armada", "Anti-aliasing, shadow & FPS"};
@@ -231,7 +231,7 @@ void drawRailyard(const Metrics& m) {
         uiText(kTrains[i].name, r.x + 10*u, r.y + 12*u, 9.8f*u, 0, true, 1, 1, 1, 1);
         uiText(kTrains[i].sub, r.x + 10*u, r.y + 24*u, 7.4f*u, 0, false, 0.78f, 0.85f, 0.94f, 0.88f, false);
     }
-    char hdr[48]; std::snprintf(hdr, sizeof(hdr), "MOD TRAINZ (%zu)", mods.size());
+    int nLoco=0, nCar=0; for(const auto& _m:mods) (_m.isLoco?nLoco:nCar)++; char hdr[48]; std::snprintf(hdr, sizeof(hdr), "LOKO %d | GERBONG %d", nLoco, nCar);
     uiText(hdr, 24*u, 179*u, 8.6f*u, 0, true, 0.98f, 0.74f, 0.28f, 0.96f, false);
     if (pages > 1) {
         uiRRect(162*u, 170*u, 22*u, 17*u, 4*u, 0.16f, 0.20f, 0.28f, 0.95f);
@@ -248,9 +248,9 @@ void drawRailyard(const Metrics& m) {
         Rect r = {22*u, (190.0f + j * 33.0f)*u, 190*u, 30*u};
         bool sel = (g_app.selectedMod == mi);
         uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?0.16f:0.12f, sel?0.44f:0.15f, sel?0.76f:0.20f, sel?0.96f:0.86f);
-        uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?0.42f:0.95f, sel?0.80f:0.66f, sel?1.0f:0.24f, sel?0.95f:0.28f, 1.0f*u);
+        bool isL=mods[mi].isLoco; uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?0.42f:(isL?0.95f:0.24f), sel?0.80f:(isL?0.66f:0.78f), sel?1.0f:(isL?0.24f:0.95f), sel?0.95f:0.42f, 1.0f*u);
         uiText(clip(mods[mi].name, 25).c_str(), r.x + 10*u, r.y + 11*u, 9.0f*u, 0, true, 1, 1, 1, 1);
-        uiText("Trainz JIRF (.im)", r.x + 10*u, r.y + 22*u, 7.0f*u, 0, false, 0.78f, 0.88f, 0.96f, 0.86f, false);
+        char sub[48]; const auto& md=mods[mi]; if(md.massKg>0) std::snprintf(sub,sizeof(sub),"%s | %s | %.0ft",md.isLoco?"LOKO":"GERBONG",md.catClass.empty()?"TC":md.catClass.c_str(),md.massKg/1000.0f); else std::snprintf(sub,sizeof(sub),"%s | %s",md.isLoco?"LOKO":"GERBONG",md.catClass.empty()?"Trainz":md.catClass.c_str()); uiText(sub, r.x+10*u, r.y+22*u, 7.0f*u, 0, true, md.isLoco?1.0f:0.45f, md.isLoco?0.78f:0.88f, md.isLoco?0.30f:1.0f, 0.95f, false);
     }
     uiRRect(22*u, m.h - 44*u, 190*u, 24*u, 6*u, 0.13f, 0.24f, 0.36f, 0.95f);
     uiRRect(22*u, m.h - 44*u, 190*u, 24*u, 6*u, 0.32f, 0.72f, 1.0f, 0.55f, 1.0f*u);

@@ -53,7 +53,7 @@ struct MeshPart {
     Mat4 glXf;
 };
 
-struct CfgCorona { std::string kind, att, texKuid; float size=0.45f; bool directional=true; };
+struct CfgCorona { std::string kind, att, texKuid, defMesh; float size=0.45f; bool directional=true; };
 struct CfgSmoke { std::string att, texStr; float rate=6, velocity=2, minSize=0.25f, maxSize=1.6f, life=1.6f, col[4]={0.26f,0.26f,0.28f,0.42f}; };
 struct KinKey { float tx=0,ty=0,tz=0,qx=0,qy=0,qz=0,qw=1; };
 struct KinAnim { int numFrames=0,fps=30,mode=0; std::vector<std::string> bones; std::unordered_map<std::string,int> boneMap; std::vector<KinKey> keys; std::vector<Mat4> invBind; };
@@ -652,10 +652,19 @@ void parseConfigMeta(const std::string& path, TrainzModInfo& m) {
             else if (k=="hornsound" && !v.empty()) m.hornKuid=normKuid(v);
             else if (k=="enginesound" && !v.empty()) m.engKuid=normKuid(v);
             else if (k=="interior" && !v.empty()) m.interiorKuid=normKuid(v);
+            else if (k=="enginespec" && !v.empty()) m.engSpecKuid=normKuid(v);
+            else if (k=="category-class" && !v.empty()) m.catClass=unquote(v);
+            else if (k=="engine" && !v.empty()) m.engineTag=(unquote(v)=="1"||lowStr(unquote(v))=="true")?1:0;
+            else if (k=="mass" && !v.empty()) { float mv=std::strtof(unquote(v).c_str(),nullptr); if(std::isfinite(mv)&&mv>0.0f) m.massKg=mv; }
         }
         if (k=="mesh" && m.meshFile.empty() && !v.empty() && endsWithCI(unquote(v), ".im")) m.meshFile = unquote(v);
         if (oe) depth++;
     }
+
+    std::string uc; for(char ch:m.catClass) uc.push_back((ch>='a'&&ch<='z')?(char)(ch-32):ch);
+    if(m.engineTag==1) m.isLoco=true;
+    else if(m.engineTag==0) m.isLoco=false;
+    else m.isLoco=(uc.rfind("AL",0)==0||uc.rfind("AE",0)==0||uc.rfind("AS",0)==0||uc.rfind("AD",0)==0||uc.rfind("AR",0)==0||uc.rfind("AM",0)==0);
 }
 void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::vector<CfgBog>& bogeys,std::vector<CfgSmoke>& smokes){
     auto pv=[](const std::string& raw,float* out,int maxN)->int{
@@ -675,6 +684,7 @@ void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::v
         } else if(sec=="mesh-table"&&fxItem>=0&&depth==fxItem+1){
             if(k=="kind") cor.kind=lowStr(v); else if(k=="att") cor.att=lowStr(v);
             else if(k=="texture-kuid") cor.texKuid=normKuid(v);
+            else if(k=="default-mesh") cor.defMesh=normKuid(v);
             else if(k=="object-size"){ float z=cor.size; if(pv(v,&z,1)==1) cor.size=std::clamp(z,0.03f,2.0f); }
             else if(k=="directional") cor.directional=(v!="0"&&lowStr(v)!="false");
         } else if(sec=="bogeys"&&depth==eDep+1){
@@ -701,7 +711,7 @@ void parseConfigFull(const std::string& path,std::vector<CfgMesh>& meshes,std::v
     };
     auto cl=[&](){
         depth=std::max(0,depth-1);
-        if(sec=="mesh-table"&&depth==fxItem){if(cor.kind=="corona"&&!cor.att.empty()) cm.coronas.push_back(cor); fxItem=-1;}
+        if(sec=="mesh-table"&&depth==fxItem){if((cor.kind=="corona"||(cor.kind=="attachment"&&!cor.defMesh.empty()))&&!cor.att.empty()) cm.coronas.push_back(cor); fxItem=-1;}
         else if(sec=="mesh-table"&&depth==fxDep){fxDep=-1;}
         else if(!sec.empty()&&depth==eDep){if(sec=="mesh-table"&&!cm.mesh.empty()) meshes.push_back(cm); else if(sec=="bogeys"&&!cb.kuid.empty()) bogeys.push_back(cb); eDep=-1;}
         else if(!sec.empty()&&depth==sDep){if(sec=="smoke") smokes.push_back(sm); sec.clear(); sDep=-1;}
@@ -1028,6 +1038,31 @@ void ensureLoaded() {
     }
     int bogOk = 0;
     { std::string _ak; for(const auto& _kv:atts){ if(!_ak.empty()) _ak+=","; _ak+=_kv.first; } tzFileLog("ATTS(%zu): %s",atts.size(),_ak.c_str()); }
+    int attOk = 0;
+    for (int i = 0; i < (int)meshes.size(); ++i) {
+        const CfgMesh& cm = meshes[i];
+        for (const auto& cor : cm.coronas) {
+            if (cor.kind != "attachment" || cor.defMesh.empty()) continue;
+            Mat4 aXf = m4Id(); bool ok = false;
+            auto ik = attsByKey.find(cm.key); if (ik != attsByKey.end()) { auto ia = ik->second.find(cor.att); if (ia != ik->second.end()) { aXf = ia->second.xf; ok = true; } }
+            if (!ok) { auto ia = atts.find(cor.att); if (ia != atts.end()) { aXf = ia->second.xf; ok = true; } }
+            if (!ok) continue;
+            auto imk = findKuidIt(cor.defMesh);
+            if (imk == g_kuidMap.end()) { tzFileLog("ATT KUID MISS %s -> %s", cor.att.c_str(), cor.defMesh.c_str()); continue; }
+            std::unordered_map<std::string,std::string> ab, ar; indexDir(imk->second, "", ab, ar);
+            std::string acfg = findFile(imk->second, "config.txt", ab, ar), aIm;
+            if (!acfg.empty()) {
+                std::vector<CfgMesh> am; std::vector<CfgBog> abg; std::vector<CfgSmoke> asm_; parseConfigFull(acfg, am, abg, asm_);
+                for (const auto& x : am) {
+                    if (lowStr(x.mesh).find("shadow") != std::string::npos) continue;
+                    if (x.autoCreate || aIm.empty()) aIm = findFile(imk->second, x.mesh, ab, ar);
+                    if (x.autoCreate && !aIm.empty()) break;
+                }
+            }
+            if (aIm.empty()) for (const auto& kv : ab) if (endsWithCI(kv.first, ".im") && kv.first.find("shadow") == std::string::npos) { aIm = kv.second; break; }
+            if (!aIm.empty()) { loadImFile(aIm, ab, ar, texC, m4Mul(done[i]?wMats[i]:m4Id(), aXf), false, nullptr, nullptr, false); attOk++; }
+        }
+    }
     for (const auto& bg : bogeys) {
         auto ik = findKuidIt(bg.kuid); if (ik == g_kuidMap.end()) { tzFileLog("BOGEY KUID MISS slot=%d kuid=%s", bg.slot, bg.kuid.c_str()); continue; }
         std::unordered_map<std::string, std::string> bb, br; indexDir(ik->second, "", bb, br);
@@ -1060,7 +1095,7 @@ void ensureLoaded() {
         loadImFile(bIm, bb, br, texC, bXf, true, nullptr, nullptr, false, animDist, bg.rev ? -1.0f : 1.0f); bogOk++;
     }
     g_cur.ready = true; char buf[160];
-    std::snprintf(buf, sizeof(buf), "%zu mesh | %dK tri | %zu tex | %d bogey%s", g_cur.parts.size(), g_cur.tris/1000, g_cur.textures.size(), bogOk, g_curHasHorn ? " | WAV" : "");
+    std::snprintf(buf, sizeof(buf), "%s | %.0ft | %zu mesh | %dK tri | %d bog | %d att%s", m.isLoco?"LOKO":"GERBONG", m.massKg/1000.0f, g_cur.parts.size(), g_cur.tris/1000, bogOk, attOk, g_curHasHorn?" | WAV":"");
     g_status = buf; TZLOG("Loaded '%s': %s", m.name.c_str(), buf); g_cur.flip180 = true;
     auto ilf = atts.find("a.limfront");
     if (ilf != atts.end()) {
@@ -1109,7 +1144,7 @@ void ensureLoaded() {
     };
     g_cur.coronas.clear(); g_cur.smokeEmitters.clear(); g_cur.smokePuffs.clear();
     for(int i=0;i<(int)meshes.size();++i){ const CfgMesh& cm=meshes[i];
-        for(const auto& cor:cm.coronas){ Mat4 aXf=m4Id(); bool ok=false;
+        for(const auto& cor:cm.coronas){ if(cor.kind!="corona") continue; Mat4 aXf=m4Id(); bool ok=false;
             auto ik=attsByKey.find(cm.key); if(ik!=attsByKey.end()){ auto ia=ik->second.find(cor.att); if(ia!=ik->second.end()){ aXf=ia->second.xf; ok=true; } }
             if(!ok){ auto ia=atts.find(cor.att); if(ia!=atts.end()){ aXf=ia->second.xf; ok=true; } }
             if(!ok) for(const auto& kv:attsByKey){ auto ia=kv.second.find(cor.att); if(ia!=kv.second.end()){ aXf=ia->second.xf; ok=true; break; } }
@@ -1151,9 +1186,11 @@ void ensureLoaded() {
         } return false;
     };
     if(!cfg.empty()) rdKeyVal(cfg,"mass",mKg);
-    if(!g_curEngDir.empty()){
-        std::unordered_map<std::string,std::string> eb,er; indexDir(g_curEngDir,"",eb,er);
-        std::string ec=findFile(g_curEngDir,"config.txt",eb,er);
+    std::string engSpecDir;
+    if(!m.engSpecKuid.empty()){ auto ies=findKuidIt(m.engSpecKuid); if(ies!=g_kuidMap.end()) engSpecDir=ies->second; }
+    if(!engSpecDir.empty()){
+        std::unordered_map<std::string,std::string> eb,er; indexDir(engSpecDir,"",eb,er);
+        std::string ec=findFile(engSpecDir,"config.txt",eb,er);
         if(!ec.empty()){
             bool okM=rdKeyVal(ec,"maxspeed",eMax);
             rdKeyVal(ec,"max-accel",eAcc); rdKeyVal(ec,"max-decel",eDec); rdKeyVal(ec,"air-drag-coefficient",eDrg);
@@ -1165,7 +1202,8 @@ void ensureLoaded() {
             }
         }
     }
-    tzFileLog("ENG v0.9.0b ok=%d mass=%.0f max=%.1f acc=%.2f dec=%.2f",g_hasEngSpec?1:0,mKg,g_engMaxMps,g_engAccel,g_engDecel);
+    tzFileLog("ENG v0.9.2a ok=%d spec=%s mass=%.0f max=%.1f acc=%.2f dec=%.2f",g_hasEngSpec?1:0,m.engSpecKuid.c_str(),mKg,g_engMaxMps,g_engAccel,g_engDecel);
+    { auto ilf=atts.find("a.limfront"), ilb=atts.find("a.limback"); float zf=ilf!=atts.end()?tzToGl(ilf->second.xf).m[14]:0, zb=ilb!=atts.end()?tzToGl(ilb->second.xf).m[14]:0; if(g_cur.flip180){zf=-zf;zb=-zb;} tzFileLog("LIM %s cat=%s front=%.2f back=%.2f len=%.2f attOk=%d",m.isLoco?"LOKO":"GERBONG",m.catClass.c_str(),zf,zb,std::fabs(zf-zb),attOk); }
     tzFileLog("ORIENT flip180=%d | CAMS=%d def=%d | attMiss=%d", g_cur.flip180?1:0, (int)g_cur.cabCams.size(), g_cur.cabCamIdx, meshSkipped);
     tzFileLog("LOAD done: %s", buf);
 }
