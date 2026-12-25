@@ -631,8 +631,8 @@ void loadImFile(const std::string& path,
         }
         g_cur.parts.resize(startPart); return;
     }
-    if (isBogey && boneMap.empty() && hasInfo && minZ < -0.05f && minZ > -1.2f)
-        for (size_t i = startPart; i < g_cur.parts.size(); ++i) g_cur.parts[i].tyExtra += -minZ;
+    // Bogey offset murni mengikuti attachment a.bog* dari add-on
+    (void)isBogey;
     g_cur.tris += fileTris;
     TZLOG("IM loaded %s tris=%d bones=%d minZ=%.2f maxZ=%.2f", baseName(path).c_str(), fileTris, (int)boneMap.size(), minZ, maxZ);
 }
@@ -1528,13 +1528,13 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
                 if(!ci.isSemboyan&&bo>0.4f){ glUniform1f(uFxSz,ci.size*1.75f); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo*0.18f); glUniform1i(uFxHasTex,0); glBindTexture(GL_TEXTURE_2D,0); glDrawArrays(GL_TRIANGLES,0,6); }
             }
         }
-        if(g_sim.headlightOn){
+        if(g_sim.headlightOn && (studio || g_app.camMode != 1)){
             bool hlFwd=(g_sim.rev!=0); float dzF=hlFwd?-1.0f:1.0f;
-            float topL[2][3]={{-0.16f,3.22f,dzF*5.05f},{0.16f,3.22f,dzF*5.05f}};
+            float topL[2][3]={{-0.16f,3.22f,dzF*4.82f},{0.16f,3.22f,dzF*4.82f}};
             int nTop=0; float topS[4][3];
             for(const auto& ci:g_cur.coronas){
                 if(!ci.isSemboyan&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
-                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz+dzF*0.42f; nTop++;
+                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz+dzF*0.18f; nTop++;
                 }
             }
             if(nTop==0){
@@ -1550,7 +1550,7 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
                 }
                 nTop=2;
             }
-            if(!studio&&g_bmProg&&g_bmCnt>0){
+            if(!studio&&g_app.camMode!=1&&g_bmProg&&g_bmCnt>0){
                 float cx=0,cy=0,cz=0; for(int k=0;k<nTop;++k){ cx+=topS[k][0]; cy+=topS[k][1]; cz+=topS[k][2]; }
                 cx/=nTop; cy/=nTop; cz/=nTop;
                 float dyB=-0.11f, dlB=std::sqrt(1.0f+dyB*dyB), bD[3]={0.0f,dyB/dlB,dzF/dlB};
