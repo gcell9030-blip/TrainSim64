@@ -546,7 +546,7 @@ Rect svSideTabRect(const Metrics& m, int t) { float u = m.u; return {m.w - 34*u,
 Rect svWeselBtnRect(const Metrics& m) { float u = m.u; return {10*u, 181*u, 62*u, 21*u}; }
 Rect svPutusBtnRect(const Metrics& m) { float u = m.u; return {10*u, 204*u, 62*u, 20*u}; }
 const int kSvToolOrder[6] = {SV_SELECT, SV_TRACK, SV_JUNCTION, SV_SCENERY, SV_OBJ, SV_DELETE};
-const char* svToolName(int t) { static const char* kN[6] = {"PILIH","REL","WESEL","SPLINE","HAPUS","OBJEK"}; return kN[std::clamp(t,0,5)]; }
+const char* svToolName(int t) { static const char* kN[6] = {"SELECT","TRACK","SWITCH","SPLINE","DELETE","OBJECT"}; return kN[std::clamp(t,0,5)]; }
 const char* svSplineName(int st){static const char* kP[4]={"Jalan Aspal","Pagar Kawat","Tiang Listrik","Peron Beton"};return kP[std::clamp(st,0,3)];}
 const char* svStyleName(int st) { static const char* kS[3] = {"Kayu 1067 mm","Beton 1067 mm","LAA 1500V 1067"}; return kS[std::clamp(st,0,2)]; }
 bool surveyorRayGround(const Metrics& m, float sx, float sy, float& wx, float& wz) {
@@ -722,7 +722,20 @@ void drawSurveyor(const Metrics& m) {
         uiRRect(bL, 4*u, bW, 24*u, 5*u, 0.24f, 0.76f, 0.96f, 0.30f, 0.9f*u);
         std::string rn = std::string(rt.name) + (sv.dirty ? " *" : "");
         if (rn.size() > 26) rn = rn.substr(0, 24) + "..";
-        uiText(rn.c_str(), bL + bW*0.5f, 16*u, 8.2f*u, 1, true, 0.88f, 0.94f, 1.0f, 0.96f, false);
+        if (bW > 140*u) {
+            static const char* kSvHint[6] = {
+                "SELECT: Tap node/objek u/ pilih & atur",
+                "TRACK: Tarik di tanah/node u/ pasang rel",
+                "SWITCH: Tap wesel (3+ rel) u/ balik arah",
+                "SPLINE: Tarik di tanah u/ jalan/pagar/peron",
+                "DELETE: Tap node/rel/objek u/ hapus",
+                "OBJECT: Tap tanah u/ taruh aset N3V"
+            };
+            uiText(rn.c_str(), bL + bW*0.5f, 11.2f*u, 7.6f*u, 1, true, 0.92f, 0.96f, 1.0f, 0.98f, false);
+            uiText(kSvHint[std::clamp(sv.tool,0,5)], bL + bW*0.5f, 21.4f*u, 5.4f*u, 1, false, 0.62f, 0.86f, 0.98f, 0.92f, false);
+        } else {
+            uiText(rn.c_str(), bL + bW*0.5f, 16*u, 8.2f*u, 1, true, 0.88f, 0.94f, 1.0f, 0.96f, false);
+        }
     }
     topBtn(svTopRect(m,3), sv.showGrid?"GRID*":"GRID", sv.showGrid, 0.14f,0.50f,0.36f);
     topBtn(svTopRect(m,4), sv.snapGrid?"SNAP*":"SNAP", sv.snapGrid, 0.14f,0.44f,0.62f);
@@ -732,36 +745,38 @@ void drawSurveyor(const Metrics& m) {
 
     // Left quick tools + WESEL + PUTUS
     static const float kTC[6][3] = {{0.18f,0.50f,0.88f},{0.78f,0.56f,0.14f},{0.15f,0.62f,0.38f},{0.14f,0.56f,0.72f},{0.62f,0.32f,0.84f},{0.78f,0.22f,0.22f}};
-    static const char* kTSub[6] = {"Pilih","Rel/Auto","Wesel","Spline","Objek N3V","Hapus"};
+    static const char* kTSub[6] = {"Pilih/Ubah","Tarik Rel","Flip Wesel","Jln/Peron","Aset N3V","Hapus Item"};
     for (int i = 0; i < 6; ++i) { int ti = kSvToolOrder[i]; Rect r = svToolRect(m, i); bool sel = (sv.tool == ti);
         uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?kTC[i][0]:0.07f, sel?kTC[i][1]:0.10f, sel?kTC[i][2]:0.14f, sel?0.95f:0.86f);
         uiRRect(r.x, r.y + 3.0f*u, 3.0f*u, r.h - 6*u, 1.5f*u, kTC[i][0], kTC[i][1], kTC[i][2], sel?1.0f:0.80f);
         uiRRect(r.x, r.y, r.w, r.h, 6*u, sel?0.92f:0.68f, sel?0.96f:0.78f, sel?1.0f:0.90f, sel?0.70f:0.20f, 0.9f*u);
-        uiText(svToolName(ti), r.x+r.w*0.5f+2*u, r.y+8.2f*u, 7.6f*u, 1, true, 1,1,1,1, false);
+        uiText(svToolName(ti), r.x+r.w*0.5f+2*u, r.y+8.2f*u, 6.8f*u, 1, true, 1,1,1,1, false);
         uiText(kTSub[i], r.x+r.w*0.5f+2*u, r.y+17.2f*u, 5.7f*u, 1, false, 0.84f,0.90f,0.96f, sel?0.95f:0.70f, false);
     }
     Rect wb = svWeselBtnRect(m);
+    uiRRect(wb.x + 4*u, wb.y - 2.6f*u, wb.w - 8*u, 1.0f*u, 0.5f*u, 0.52f, 0.66f, 0.82f, 0.35f);
     bool swSel = (sv.selNode >= 0 && svNDeg(sv.segs, sv.selNode) >= 3);
     uiRRect(wb.x, wb.y, wb.w, wb.h, 6*u, swSel?0.16f:(nW>0?0.11f:0.07f), swSel?0.68f:(nW>0?0.40f:0.10f), swSel?0.40f:(nW>0?0.26f:0.14f), 0.94f);
     uiRRect(wb.x, wb.y, wb.w, wb.h, 6*u, nW>0?0.34f:0.62f, nW>0?0.92f:0.70f, nW>0?0.58f:0.80f, nW>0?0.78f:0.25f, 1.0f*u);
-    char wLbl[24]; if (nW > 0) std::snprintf(wLbl, sizeof(wLbl), "WESEL (%d)", nW); else std::snprintf(wLbl, sizeof(wLbl), "WESEL");
+    char wLbl[24]; if (nW > 0) std::snprintf(wLbl, sizeof(wLbl), "FLIP (%d)", nW); else std::snprintf(wLbl, sizeof(wLbl), "FLIP SW");
     uiText(wLbl, wb.x+wb.w*0.5f, wb.y+wb.h*0.5f, 7.6f*u, 1, true, nW>0?0.98f:0.68f, 1.0f, nW>0?0.96f:0.74f, 1.0f, false);
 
     Rect pb = svPutusBtnRect(m);
     bool hasAny = (sv.selNode>=0 || sv.selSeg>=0 || sv.spSelNode>=0 || sv.spSelSeg>=0 || sv.selObj>=0);
     uiRRect(pb.x, pb.y, pb.w, pb.h, 6*u, hasAny?0.58f:0.07f, hasAny?0.36f:0.10f, hasAny?0.12f:0.14f, hasAny?0.92f:0.68f);
     uiRRect(pb.x, pb.y, pb.w, pb.h, 6*u, hasAny?0.96f:0.62f, hasAny?0.74f:0.70f, hasAny?0.34f:0.80f, hasAny?0.65f:0.22f, 0.9f*u);
-    uiText("PUTUS", pb.x+pb.w*0.5f, pb.y+pb.h*0.5f, 7.8f*u, 1, true, hasAny?1.0f:0.64f, hasAny?0.98f:0.70f, hasAny?0.92f:0.76f, 1.0f, false);
+    uiText("UNLINK", pb.x+pb.w*0.5f, pb.y+pb.h*0.5f, 7.2f*u, 1, true, hasAny?1.0f:0.64f, hasAny?0.98f:0.70f, hasAny?0.92f:0.76f, 1.0f, false);
 
     // Right vertical collapsible tab rail (Trainz-style)
-    const char* sLbl[5] = {"REL", "SPL", "OBJ", "KRT", sv.drawerOpen ? ">>" : "<<"};
+    const char* sLbl[5] = {"TRK", "SPL", "OBJ", "TRN", sv.drawerOpen ? ">>" : "<<"};
     const float sCol[5][3] = {{0.82f,0.58f,0.14f},{0.14f,0.60f,0.78f},{0.62f,0.32f,0.84f},{0.24f,0.56f,0.92f},{0.22f,0.30f,0.40f}};
     for (int t = 0; t < 5; ++t) {
         Rect tr = svSideTabRect(m, t);
         bool act = (t < 4 && sv.drawerOpen && sv.drawerTab == t);
         uiRRect(tr.x, tr.y, tr.w, tr.h, 6*u, act?sCol[t][0]:0.07f, act?sCol[t][1]:0.10f, act?sCol[t][2]:0.14f, act?0.96f:0.86f);
         uiRRect(tr.x, tr.y, tr.w, tr.h, 6*u, act?0.95f:0.62f, act?0.98f:0.74f, act?1.0f:0.88f, act?0.78f:0.28f, 1.0f*u);
-        uiText(sLbl[t], tr.x+tr.w*0.5f, tr.y+tr.h*0.5f, t==4?9.5f*u:7.4f*u, 1, true, 1,1,1,1, false);
+        if (t < 4) uiRRect(tr.x + 1.5f*u, tr.y + 4*u, 2.4f*u, tr.h - 8*u, 1.2f*u, sCol[t][0], sCol[t][1], sCol[t][2], act?1.0f:0.80f);
+        uiText(sLbl[t], tr.x+tr.w*0.5f+1*u, tr.y+tr.h*0.5f, t==4?9.5f*u:7.2f*u, 1, true, 1,1,1,1, false);
     }
 
     // Floating Trainz Inspector Panel
@@ -773,7 +788,7 @@ void drawSurveyor(const Metrics& m) {
         // Header strip
         uiRRect(d.x+1*u, d.y+1*u, d.w-2*u, 20*u, 7*u, 0.09f, 0.14f, 0.21f, 0.96f);
         uiRRect(d.x+6*u, d.y+21*u, d.w-12*u, 1.2f*u, 0, sCol[tab][0], sCol[tab][1], sCol[tab][2], 0.85f);
-        const char* hdrT[4] = {"TRACK  -  REL & WESEL", "SPLINE  -  SCENERY", "OBJEK  -  N3V SCENERY", "ROLLING STOCK  -  MOD"};
+        const char* hdrT[4] = {"TRACK  -  LAY & SWITCH", "SPLINES  -  SCENERY", "OBJECTS  -  N3V ASSETS", "TRAINS  -  CONSIST/MOD"};
         uiText(hdrT[tab], d.x+9*u, d.y+11*u, 7.2f*u, 0, true, 0.95f,0.97f,1.0f,1.0f, false);
         uiText("x", d.x+d.w-12*u, d.y+11*u, 9.5f*u, 1, true, 0.82f,0.88f,0.96f,0.88f, false);
 

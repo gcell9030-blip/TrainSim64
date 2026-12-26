@@ -1973,7 +1973,8 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
             for(const auto& ci:g_cur.coronas){ float fzS=ci.isFront?-1.0f:1.0f; float lx=g_cur.flip180?-ci.pos[0]:ci.pos[0], lz=g_cur.flip180?-ci.pos[2]:ci.pos[2]; float wp[3]={lx,ci.pos[1]+0.38f+yOff,lz+tz}; if(g_poseOn){float rx=-g_pose.fz,rz=g_pose.fx,bx=-g_pose.fx,bz=-g_pose.fz; wp[0]=rx*lx+bx*lz+g_pose.x; wp[1]=ci.pos[1]+0.38f+yOff+g_pose.y; wp[2]=rz*lx+bz*lz+g_pose.z;}
                 float dx=cam[0]-wp[0],dy=cam[1]-wp[1],dz=cam[2]-wp[2],d2=dx*dx+dy*dy+dz*dz; if(d2<0.45f) continue;
                 float dl=std::sqrt(d2); wp[0]+=dx/dl*0.06f; wp[1]+=dy/dl*0.04f; wp[2]+=dz/dl*0.06f;
-                float fdot=(dz*fzS)/dl; if(ci.directional && fdot<-0.45f) continue;
+                float wdx=0.0f, wdz=fzS; if(g_poseOn){ wdx=-g_pose.fx*fzS; wdz=-g_pose.fz*fzS; }
+                float fdot=(dx*wdx+dz*wdz)/dl; if(ci.directional && fdot<-0.45f) continue;
                 float angF=ci.directional?std::clamp((fdot+0.45f)/0.85f,0.30f,1.0f):1.0f;
                 bool hlFwdC=(g_sim.rev!=0); float bo=angF*(ci.isSemboyan?0.85f:(ci.isRed?((ci.isFront!=hlFwdC)?0.90f:0.06f):(((ci.isFront&&hlFwdC)||(!ci.isFront&&!hlFwdC)||(studio&&ci.isFront))?1.0f:0.25f))); if(bo<0.10f) continue;
                 glUniform3fv(uFxPos,1,wp); glUniform1f(uFxSz,ci.size); glUniform4f(uFxCol,ci.col[0],ci.col[1],ci.col[2],bo);
