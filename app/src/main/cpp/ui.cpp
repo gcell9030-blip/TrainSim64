@@ -625,8 +625,12 @@ void surveyorHandleTap(const Metrics& m, float sx, float sy) {
         sv.selNode=sv.selSeg=sv.spSelNode=sv.spSelSeg=sv.selObj=-1;sv.cursorX=gx;sv.cursorZ=gz;sv.hasCursor=true;std::snprintf(sv.status,sizeof(sv.status),"Cursor (%.0f, %.0f) m",gx,gz);return;
     }
     if (sv.tool == SV_JUNCTION) {
-        if(hit>=0){int i=svNFind(sv.nodes,hit),d=svNDeg(sv.segs,hit);sv.selNode=hit;sv.selSeg=-1;sv.cursorX=sv.nodes[i].x;sv.cursorZ=sv.nodes[i].z;sv.hasCursor=true;if(d>=3){svPushUndo(sv);int nb=svToggleSwitch(sv,hit);std::snprintf(sv.status,sizeof(sv.status),"WESEL #%d -> ke #%d",hit,nb);}else std::snprintf(sv.status,sizeof(sv.status),"Node #%d (%d jalur)",hit,d);}
-        else std::snprintf(sv.status,sizeof(sv.status),"Tap lingkaran hijau (wesel)"); return;
+        if(hit>=0){int i=svNFind(sv.nodes,hit),d=svNDeg(sv.segs,hit);sv.selNode=hit;sv.selSeg=-1;sv.cursorX=sv.nodes[i].x;sv.cursorZ=sv.nodes[i].z;sv.hasCursor=true;
+            if(d>=3){svPushUndo(sv);int eff=0,cnt=0,nb=-1;svFlipSwitchSmart(hit,&eff,&cnt,&nb);sv.dirty=true;
+                if(cnt==2)std::snprintf(sv.status,sizeof(sv.status),"WESEL #%d -> %s (#%d)",hit,eff==0?"LURUS":"BELOK",nb);
+                else std::snprintf(sv.status,sizeof(sv.status),"WESEL #%d -> %d/%d (#%d)",hit,eff+1,cnt,nb);}
+            else std::snprintf(sv.status,sizeof(sv.status),"Node #%d (%d jalur)",hit,d);}
+        else std::snprintf(sv.status,sizeof(sv.status),"Tap lingkaran hijau / badge wesel"); return;
     }
     if (sv.tool == SV_DELETE) {
         if(hit>=0){svPushUndo(sv);svDeleteNode(sv,hit);std::snprintf(sv.status,sizeof(sv.status),"Node rel #%d dihapus",hit);return;}
@@ -702,6 +706,23 @@ void drawSurveyor(const Metrics& m) {
     svCamTick(); drawSvCamControls(m);
     svEnsureRouteLoaded(g_app.sv, std::clamp(g_app.selectedRoute, 0, kRouteCount - 1));
     float u = m.u; const auto& sv = g_app.sv;
+    {
+        const SwMarker* mks = nullptr; int nm = drvGetSwMarkers(&mks);
+        for (int i = 0; i < nm; ++i) {
+            float bsx = mks[i].u * m.w, bsy = mks[i].v * m.h;
+            if (bsy < 46*u || bsy > m.h - 46*u || bsx < 84*u || bsx > m.w - 46*u) continue;
+            if (sv.drawerOpen) { Rect dr = svDrawerRect(m); if (bsx > dr.x - 42*u && bsx < dr.x + dr.w + 8*u && bsy > dr.y - 12*u && bsy < dr.y + dr.h + 12*u) continue; }
+            if (inRect(svJoyRect(m), bsx, bsy)) continue;
+            bool alt = (mks[i].idx & 1) != 0;
+            float bw_ = 84*u, bh_ = 22*u;
+            uiRRect(bsx-bw_*0.5f, bsy-bh_*0.5f, bw_, bh_, 6*u, alt?0.38f:0.06f, alt?0.20f:0.30f, alt?0.04f:0.16f, 0.90f);
+            uiRRect(bsx-bw_*0.5f, bsy-bh_*0.5f, bw_, bh_, 6*u, alt?1.0f:0.24f, alt?0.78f:0.98f, alt?0.18f:0.56f, 0.96f, 1.1f*u);
+            char sb[24];
+            if (mks[i].cnt == 2) std::snprintf(sb, sizeof(sb), "#%d %s", mks[i].id, mks[i].idx==0?"LURUS":"BELOK");
+            else std::snprintf(sb, sizeof(sb), "#%d %d/%d", mks[i].id, mks[i].idx+1, mks[i].cnt);
+            uiText(sb, bsx, bsy, 7.6f*u, 1, true, 1,1,1,1, false);
+        }
+    }
     const RouteDef& rt = kRoutes[std::clamp(g_app.selectedRoute, 0, kRouteCount - 1)];
     int nW = svCountJunctions(sv);
 
@@ -949,6 +970,12 @@ void drawSurveyor(const Metrics& m) {
                 uiRRect(rx, by+3*u, 41*u, 18*u, 4*u, i==3?0.68f:(i==2?0.26f:0.18f), i==3?0.20f:(i==2?0.34f:0.30f), i==3?0.20f:(i==2?0.24f:0.46f), 0.95f);
                 uiText(kNL[i], rx+20.5f*u, by+12*u, 6.8f*u, 1, true, 1,1,1,1, false);
             }
+            if (svNDeg(sv.segs, nd.id) >= 3) {
+                float fx = bx + bw + 6*u, fw = 48*u;
+                uiRRect(fx, by, fw, bh, 5*u, 0.10f, 0.42f, 0.24f, 0.94f);
+                uiRRect(fx, by, fw, bh, 5*u, 0.28f, 0.96f, 0.56f, 0.90f, 1.0f*u);
+                uiText("FLIP", fx+fw*0.5f, by+bh*0.5f, 7.2f*u, 1, true, 1,1,1,1, false);
+            }
         }
     }
     // Status bar
@@ -1126,9 +1153,11 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                             float bw = (d.w - 20*u) / 3.0f;
                             if (inRect({d.x+6*u, ay, bw, 24*u}, x, y)) { sv.selNode=sv.selSeg=-1; std::snprintf(sv.status, sizeof(sv.status), "Rantai dilepas"); return; }
                             if (inRect({d.x+10*u+bw, ay, bw, 24*u}, x, y)) {
-                                int nb=-1, wid=svCycleNearestSwitch(sv, nb);
-                                if (wid>=0) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> ke #%d", wid, nb);
-                                else std::snprintf(sv.status, sizeof(sv.status), "Belum ada wesel");
+                                int eff=0, cnt=0, nb=-1, wid=svFlipNearestSwitchSmart(&eff, &cnt, &nb);
+                                if (wid>=0) {
+                                    if (cnt == 2) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %s (#%d)", wid, eff==0?"LURUS":"BELOK", nb);
+                                    else std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %d/%d (#%d)", wid, eff+1, cnt, nb);
+                                } else std::snprintf(sv.status, sizeof(sv.status), "Belum ada wesel");
                                 return;
                             }
                             if (inRect({d.x+14*u+bw*2, ay, bw, 24*u}, x, y)) {
@@ -1228,6 +1257,13 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 }
                 if (sv.selObj < 0 && sv.selNode >= 0) {
                     float bw = 188*u, bh = 24*u, bx = (m.w - bw)*0.5f, by = m.h - 56*u;
+                    if (svNDeg(sv.segs, sv.selNode) >= 3 && inRect({bx+bw+6*u, by, 48*u, bh}, x, y)) {
+                        g_svUiTouch = true; svPushUndo(sv);
+                        int eff=0, cnt=0, nb=-1; svFlipSwitchSmart(sv.selNode, &eff, &cnt, &nb); sv.dirty = true;
+                        if (cnt == 2) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %s (#%d)", sv.selNode, eff==0?"LURUS":"BELOK", nb);
+                        else std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %d/%d (#%d)", sv.selNode, eff+1, cnt, nb);
+                        return;
+                    }
                     if (inRect({bx, by, bw, bh}, x, y)) {
                         g_svUiTouch = true; int ni = svNFind(sv.nodes, sv.selNode);
                         if (ni >= 0) for (int i = 0; i < 4; ++i) if (inRect({bx+6*u+i*45*u, by+3*u, 41*u, 18*u}, x, y)) {
@@ -1246,6 +1282,23 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                 if (inRect(svJoyRect(m), x, y)) { g_camPadPid = pid; g_svUiTouch = true; svJoyUpdate(m, x, y); return; }
                 for (int bi = 0; bi < 6; ++bi) if (inRect(svCamBtnRect(m, bi), x, y)) { g_camBtnPid = pid; g_camBtnIdx = bi; g_svUiTouch = true; return; }
                 if (y >= m.h - 32*u) { g_svUiTouch = true; return; }
+                if (sv.tool != SV_DELETE && !sv.dragging) {
+                    const SwMarker* mks = nullptr; int nm = drvGetSwMarkers(&mks);
+                    for (int i = 0; i < nm; ++i) {
+                        float bsx = mks[i].u * m.w, bsy = mks[i].v * m.h;
+                        if (bsy < 46*u || bsy > m.h - 46*u || bsx < 84*u || bsx > m.w - 46*u) continue;
+                        if (sv.drawerOpen) { Rect dr = svDrawerRect(m); if (bsx > dr.x - 42*u && bsx < dr.x + dr.w + 8*u && bsy > dr.y - 12*u && bsy < dr.y + dr.h + 12*u) continue; }
+                        if (inRect(svJoyRect(m), bsx, bsy)) continue;
+                        if (inRect({bsx-44*u, bsy-14*u, 88*u, 28*u}, x, y)) {
+                            g_svUiTouch = true; svPushUndo(sv);
+                            sv.selNode = mks[i].id; sv.selSeg = -1; sv.dirty = true;
+                            int eff=0, cnt=0, nb=-1; svFlipSwitchSmart(mks[i].id, &eff, &cnt, &nb);
+                            if (cnt == 2) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %s (#%d)", mks[i].id, eff==0?"LURUS":"BELOK", nb);
+                            else std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %d/%d (#%d)", mks[i].id, eff+1, cnt, nb);
+                            return;
+                        }
+                    }
+                }
                 g_svUiTouch = false; g_svDragged = false; g_svStartX = x; g_svStartY = y;
                 g_camPid0 = pid; g_camX0 = x; g_camY0 = y; g_pinchDist = -1;
                 if (sv.tool == SV_TRACK || sv.tool == SV_SCENERY) surveyorDragBegin(m, x, y);

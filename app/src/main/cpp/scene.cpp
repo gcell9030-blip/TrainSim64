@@ -773,6 +773,11 @@ int svFlipNearestSwitchSmart(int* outEff, int* outCnt, int* outNb) {
         }
     }
     if (target < 0) return -1;
+    svPushUndo(g_app.sv);
+    g_app.sv.selNode = target; g_app.sv.selSeg = -1;
+    int ni = svNFind(g_app.sv.nodes, target);
+    if (ni >= 0) { g_app.sv.cursorX = g_app.sv.nodes[ni].x; g_app.sv.cursorZ = g_app.sv.nodes[ni].z; g_app.sv.hasCursor = true; }
+    g_app.sv.dirty = true;
     return svFlipSwitchSmart(target, outEff, outCnt, outNb);
 }
 int drvToggleSwitchById(int id, int* outIdx, int* outCnt, int* outNb) {
@@ -989,10 +994,12 @@ void sceneRenderFrame(float dt) {
     float fovRad = ((g_app.camMode==1&&driveView)?65.0f:48.0f) * (3.14159265f / 180.0f), aspect = static_cast<float>(g_app.width) / static_cast<float>(g_app.height);
     Mat4 vp = matMul(matPerspective(fovRad, aspect, 0.2f, (surveyor || g_app.camMode==3) ? 650.0f : 380.0f), matLookAt(camPos, target, {0,1,0}));
     g_swMarkers.clear();
-    if (drvOnSv) {
+    if (drvOnSv || surveyor) {
+        float maxSwD = surveyor ? 320.0f : 240.0f;
+        float refX = surveyor ? g_app.sv.camX : pX, refZ = surveyor ? g_app.sv.camZ : pZ;
         for (const auto& n : g_app.sv.nodes) {
             auto br = svGetBr(g_app.sv, n.id); int cnt = (int)br.size(); if (cnt < 3) continue;
-            float dn = std::hypot(n.x - camPos.x, n.z - camPos.z); if (dn > 240.0f) continue;
+            float dn = std::hypot(n.x - camPos.x, n.z - camPos.z); if (dn > maxSwD) continue;
             float wx = n.x, wy = n.y + 3.4f, wz = n.z;
             float cx = vp.m[0]*wx + vp.m[4]*wy + vp.m[8]*wz + vp.m[12];
             float cy = vp.m[1]*wx + vp.m[5]*wy + vp.m[9]*wz + vp.m[13];
@@ -1002,7 +1009,7 @@ void sceneRenderFrame(float dt) {
                 if (nx >= -0.98f && nx <= 0.98f && ny >= -0.98f && ny <= 0.98f) {
                     int actBi=0, effIdx=0, effCnt=cnt, trunkBi=-1, actS=-1, actNb=-1;
                     svSwitchDisplayState(g_app.sv, n.id, actBi, effIdx, effCnt, trunkBi, actS, actNb);
-                    g_swMarkers.push_back({n.id, effIdx, effCnt, actNb, nx*0.5f+0.5f, 0.5f-ny*0.5f, std::hypot(n.x-pX, n.z-pZ)});
+                    g_swMarkers.push_back({n.id, effIdx, effCnt, actNb, nx*0.5f+0.5f, 0.5f-ny*0.5f, std::hypot(n.x-refX, n.z-refZ)});
                 }
             }
         }
