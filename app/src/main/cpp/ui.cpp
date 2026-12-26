@@ -1094,8 +1094,11 @@ void uiProcessTouch(int action, int aIdx, int count, const int* ids, const float
                     std::snprintf(sv.status, sizeof(sv.status), "Tool %s aktif", svToolName(ti)); return;
                 }
                 if (inRect(svWeselBtnRect(m), x, y)) {
-                    g_svUiTouch = true; int nb = -1; int wid = svCycleNearestSwitch(sv, nb);
-                    if (wid >= 0) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> ke #%d", wid, nb);
+                    g_svUiTouch = true; int eff = 0, cnt = 0, nb = -1; int wid = svFlipNearestSwitchSmart(&eff, &cnt, &nb);
+                    if (wid >= 0) {
+                        if (cnt == 2) std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %s (#%d)", wid, eff==0?"LURUS":"BELOK", nb);
+                        else std::snprintf(sv.status, sizeof(sv.status), "WESEL #%d -> %d/%d (#%d)", wid, eff+1, cnt, nb);
+                    }
                     else std::snprintf(sv.status, sizeof(sv.status), "Belum ada wesel (sambungkan rel dulu)");
                     return;
                 }

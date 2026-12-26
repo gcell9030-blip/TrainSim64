@@ -1985,23 +1985,29 @@ static void trainzDrawMainOne(GLuint mainProg, const float* vp16, const float* l
         if(g_sim.headlightOn && (studio || g_camMode != 1)){
             bool hlFwd=(g_sim.rev!=0); float dzF=hlFwd?-1.0f:1.0f;
             int nTop=0; float topS[4][3];
+            auto pushTop = [&](const auto& ci){
+                float lx=g_cur.flip180?-ci.pos[0]:ci.pos[0], lz=g_cur.flip180?-ci.pos[2]:ci.pos[2];
+                if(g_poseOn){ float rx=-g_pose.fz,rz=g_pose.fx,bx=-g_pose.fx,bz=-g_pose.fz;
+                    topS[nTop][0]=rx*lx+bx*lz+g_pose.x; topS[nTop][1]=ci.pos[1]+0.38f+yOff+g_pose.y; topS[nTop][2]=rz*lx+bz*lz+g_pose.z; }
+                else { topS[nTop][0]=lx; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=lz+tz; }
+                nTop++;
+            };
             for(const auto& ci:g_cur.coronas){
-                if(!ci.isSemboyan&&!ci.isRed&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4){
-                    topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz; nTop++;
-                }
+                if(!ci.isSemboyan&&!ci.isRed&&ci.isFront==hlFwd&&ci.pos[1]>2.2f&&nTop<4) pushTop(ci);
             }
             if(nTop==0){
                 for(const auto& ci:g_cur.coronas){
-                    if(!ci.isSemboyan&&!ci.isRed&&ci.isFront==hlFwd&&ci.pos[1]>0.5f&&nTop<4){
-                        topS[nTop][0]=ci.pos[0]; topS[nTop][1]=ci.pos[1]+0.38f+yOff; topS[nTop][2]=ci.pos[2]+tz; nTop++;
-                    }
+                    if(!ci.isSemboyan&&!ci.isRed&&ci.isFront==hlFwd&&ci.pos[1]>0.5f&&nTop<4) pushTop(ci);
                 }
             }
             if(nTop>0&&!studio&&g_camMode!=1&&g_bmProg&&g_bmCnt>0){
                 float cx=0,cy=0,cz=0; for(int k=0;k<nTop;++k){ cx+=topS[k][0]; cy+=topS[k][1]; cz+=topS[k][2]; }
                 cx/=nTop; cy/=nTop; cz/=nTop;
-                float dyB=-0.11f, dlB=std::sqrt(1.0f+dyB*dyB), bD[3]={0.0f,dyB/dlB,dzF/dlB};
-                float bR[3]={-dzF,0.0f,0.0f}, bU[3]={0.0f,dzF*bD[2],-dzF*bD[1]};
+                float sF = -dzF;
+                float hx = g_poseOn ? (g_pose.fx * sF) : 0.0f;
+                float hz = g_poseOn ? (g_pose.fz * sF) : dzF;
+                float dyB=-0.11f, dlB=std::sqrt(1.0f+dyB*dyB), bD[3]={hx/dlB,dyB/dlB,hz/dlB};
+                float bR[3]={-hz,0.0f,hx}, bU[3]={-hx*dyB/dlB,1.0f/dlB,-hz*dyB/dlB};
                 float ori[3]={cx,cy,cz};
                 glBlendFunc(GL_SRC_ALPHA,GL_ONE); glUseProgram(g_bmProg); glBindVertexArray(g_bmVao);
                 glUniformMatrix4fv(uBmVP,1,GL_FALSE,vp16); glUniform3fv(uBmCam,1,cam);

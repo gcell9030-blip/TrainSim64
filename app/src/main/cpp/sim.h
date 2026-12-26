@@ -322,6 +322,8 @@ int drvToggleAheadSwitch(int* outNb);
 struct SwMarker { int id=-1, idx=0, cnt=0, nbId=-1; float u=0, v=0, dist=0; };
 int drvGetSwMarkers(const SwMarker** out);
 int drvToggleSwitchById(int id, int* outIdx, int* outCnt, int* outNb);
+int svFlipSwitchSmart(int nid, int* outEff, int* outCnt, int* outNb);
+int svFlipNearestSwitchSmart(int* outEff, int* outCnt, int* outNb);
 void drvGetToast(char* out, int cap, float* outAlpha);
 void drvFreeCamMove(float fwd, float right, float up);
 void drvFreeCamLook(float dYaw, float dPitch);

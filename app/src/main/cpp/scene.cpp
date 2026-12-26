@@ -559,19 +559,36 @@ void drawSurveyorWorld() {
         bool sel=(n.id==sv.selNode), jnc=(svNDeg(sv.segs,n.id)>=3); float r=sel?1.f:(jnc?0.24f:0.96f),g=sel?0.80f:(jnc?0.94f:0.98f),b=sel?0.18f:(jnc?0.56f:1.f),em=sel?2.f:(jnc?1.4f:0.9f),rad=rb*(sel?1.24f:(jnc?1.12f:1.f));
         drawMesh(true,g_ring,matBox(n.x,n.y+0.42f,n.z,rad,1.f,rad),r,g,b,0.5f,0,em);
         if (sel) { drawMesh(true,g_cyl,matBox(n.x,n.y+1.5f,n.z,0.16f,2.4f,0.16f),r,g,b,0.5f,0,1.4f); drawMesh(true,g_sphere,matBox(n.x,n.y+2.9f,n.z,0.55f,0.55f,0.55f),r,g,b,0.8f,0,2.2f); }
-        if (jnc) { int segI=-1, nbId=-1;
-            if (svActiveSwitch(sv,n.id,segI,nbId)) {
-                const auto& sgt=sv.segs[segI]; int ia=svNFind(sv.nodes,sgt.a), ib=svNFind(sv.nodes,sgt.b);
-                if (ia>=0 && ib>=0) { float cl0=std::hypot(sv.nodes[ib].x-sv.nodes[ia].x,sv.nodes[ib].z-sv.nodes[ia].z);
-                    float dt=std::min(0.42f,4.5f/std::max(5.f,cl0)), tt=(sgt.a==n.id)?dt:(1.f-dt);
-                    float ax=n.x,az=n.z,fx=0,fz=1,cl=0; svEvalG(sv.nodes,sv.segs,sgt,tt,ax,az,fx,fz,cl);
-                    float dx=ax-n.x,dz=az-n.z,L=std::hypot(dx,dz);
-                    if (L>0.1f) { float sx=dx/L,sz=dz/L,mx=(n.x+ax)*0.5f,mz=(n.z+az)*0.5f; int odd=svGetSw(sv,n.id)&1;
-                        drawMesh(true,g_cube,matSegBox(mx,n.y+0.52f,mz,sx,sz,0.34f,0.14f,L),0.18f,1.f,0.48f,0.4f,0,2.2f);
-                        drawMesh(true,g_sphere,matBox(ax,n.y+0.68f,az,0.42f,0.42f,0.42f),1.f,0.92f,0.18f,0.6f,0,2.4f);
-                        drawMesh(true,g_cyl,matBox(n.x-sz*2.6f,n.y+0.85f,n.z+sx*2.6f,0.12f,1.7f,0.12f),0.32f,0.34f,0.38f,0.4f);
-                        drawMesh(true,g_cube,matBox(n.x-sz*2.6f,n.y+1.75f,n.z+sx*2.6f,0.54f,0.54f,0.54f),odd?1.f:0.18f,odd?0.72f:1.f,0.18f,0.5f,0,2.1f);
-                    } } } } }
+        if (jnc) {
+            auto br = svGetBr(sv, n.id); int cnt = (int)br.size();
+            int actBi=0, effIdx=0, effCnt=cnt, trunkBi=-1, actS=-1, actNb=-1;
+            if (cnt >= 3 && svSwitchDisplayState(sv, n.id, actBi, effIdx, effCnt, trunkBi, actS, actNb)) {
+                for (int bi = 0; bi < cnt; ++bi) {
+                    if (bi == trunkBi) continue;
+                    const auto& sgt = sv.segs[br[bi].s];
+                    int ia = svNFind(sv.nodes, sgt.a), ib = svNFind(sv.nodes, sgt.b);
+                    if (ia < 0 || ib < 0) continue;
+                    float cl0 = std::hypot(sv.nodes[ib].x-sv.nodes[ia].x, sv.nodes[ib].z-sv.nodes[ia].z);
+                    bool isAct = (bi == actBi);
+                    float dt = std::min(0.46f, (isAct ? 6.2f : 3.8f) / std::max(5.f, cl0));
+                    float tt = (sgt.a == n.id) ? dt : (1.f - dt);
+                    float ax = n.x, az = n.z, fx = 0, fz = 1, cl = 0;
+                    svEvalG(sv.nodes, sv.segs, sgt, tt, ax, az, fx, fz, cl);
+                    float dx = ax - n.x, dz = az - n.z, L = std::hypot(dx, dz);
+                    if (L < 0.1f) continue;
+                    float sx = dx/L, sz = dz/L, mx = (n.x+ax)*0.5f, mz = (n.z+az)*0.5f;
+                    if (isAct) {
+                        bool alt = (effIdx & 1) != 0;
+                        drawMesh(true,g_cube,matSegBox(mx,n.y+0.54f,mz,sx,sz,0.38f,0.16f,L),0.12f,1.f,0.42f,0.4f,0,2.4f);
+                        drawMesh(true,g_sphere,matBox(ax,n.y+0.72f,az,0.52f,0.52f,0.52f),alt?1.f:0.20f,alt?0.84f:1.f,alt?0.16f:0.46f,0.6f,0,2.5f);
+                        drawMesh(true,g_cyl,matBox(n.x-sz*2.6f,n.y+1.0f,n.z+sx*2.6f,0.13f,2.0f,0.13f),0.32f,0.34f,0.38f,0.4f);
+                        drawMesh(true,g_cube,matBox(n.x-sz*2.6f,n.y+2.1f,n.z+sx*2.6f,0.68f,0.68f,0.68f),alt?1.f:0.12f,alt?0.72f:1.f,0.14f,0.5f,0,2.2f);
+                    } else {
+                        drawMesh(true,g_cube,matSegBox(mx,n.y+0.48f,mz,sx,sz,0.24f,0.11f,L),0.98f,0.18f,0.16f,0.35f,0,1.8f);
+                    }
+                }
+            }
+        } }
     for (const auto& n : sv.spNodes) { if (std::hypot(n.x-sv.camX,n.z-sv.camZ)>460.f) continue;
         bool sel=(n.id==sv.spSelNode); float rad=rb*(sel?1.0f:0.78f);
         drawMesh(true,g_ring,matBox(n.x,0.40f,n.z,rad,1.f,rad),sel?1.f:0.22f,sel?0.82f:0.88f,sel?0.20f:1.f,0.5f,0,sel?2.f:1.1f); }
@@ -723,25 +740,50 @@ void drvFreeCamLook(float dYaw, float dPitch) {
     g_fcPitch = std::clamp(g_fcPitch + dPitch, -1.25f, 1.25f);
 }
 void drvFreeCamReset() { g_fcInit = false; }
-int drvToggleSwitchById(int id, int* outIdx, int* outCnt, int* outNb) {
-    auto br = svGetBr(g_app.sv, id);
+int svFlipSwitchSmart(int nid, int* outEff, int* outCnt, int* outNb) {
+    auto br = svGetBr(g_app.sv, nid);
     int n = (int)br.size();
     if (n < 3) return -1;
     int oldActBi = 0, oldEff = 0, effCnt = 0, trunkBi = -1, oldS = -1, oldNb = -1;
-    svSwitchDisplayState(g_app.sv, id, oldActBi, oldEff, effCnt, trunkBi, oldS, oldNb);
+    svSwitchDisplayState(g_app.sv, nid, oldActBi, oldEff, effCnt, trunkBi, oldS, oldNb);
     int newActBi = oldActBi, newEff = oldEff, newS = oldS, nb = oldNb;
     for (int t = 0; t < n; ++t) {
-        nb = svToggleSwitch(g_app.sv, id);
-        int rawBi = ((svGetSw(g_app.sv, id) % n) + n) % n;
-        svSwitchDisplayState(g_app.sv, id, newActBi, newEff, effCnt, trunkBi, newS, nb);
+        nb = svToggleSwitch(g_app.sv, nid);
+        int rawBi = ((svGetSw(g_app.sv, nid) % n) + n) % n;
+        svSwitchDisplayState(g_app.sv, nid, newActBi, newEff, effCnt, trunkBi, newS, nb);
         if (rawBi != trunkBi && newActBi != oldActBi) break;
     }
-    if (outIdx) *outIdx = newEff;
+    if (outEff) *outEff = newEff;
     if (outCnt) *outCnt = effCnt;
     if (outNb) *outNb = nb;
+    return nid;
+}
+int svFlipNearestSwitchSmart(int* outEff, int* outCnt, int* outNb) {
+    const auto& sv = g_app.sv;
+    int target = -1;
+    if (sv.selNode >= 0 && svNDeg(sv.segs, sv.selNode) >= 3) {
+        target = sv.selNode;
+    } else {
+        float rx = sv.hasCursor ? sv.cursorX : sv.camX;
+        float rz = sv.hasCursor ? sv.cursorZ : sv.camZ;
+        float best = 1e9f;
+        for (const auto& n : sv.nodes) if (svNDeg(sv.segs, n.id) >= 3) {
+            float d = std::hypot(n.x - rx, n.z - rz);
+            if (d < best) { best = d; target = n.id; }
+        }
+    }
+    if (target < 0) return -1;
+    return svFlipSwitchSmart(target, outEff, outCnt, outNb);
+}
+int drvToggleSwitchById(int id, int* outIdx, int* outCnt, int* outNb) {
+    int eff = 0, cnt = 0, nb = -1;
+    if (svFlipSwitchSmart(id, &eff, &cnt, &nb) < 0) return -1;
+    if (outIdx) *outIdx = eff;
+    if (outCnt) *outCnt = cnt;
+    if (outNb) *outNb = nb;
     char msg[80];
-    if (effCnt == 2) std::snprintf(msg, sizeof(msg), "WESEL #%d -> %s (ke #%d)", id, newEff == 0 ? "LURUS" : "BELOK", nb);
-    else std::snprintf(msg, sizeof(msg), "WESEL #%d -> cabang %d/%d (#%d)", id, newEff + 1, effCnt, nb);
+    if (cnt == 2) std::snprintf(msg, sizeof(msg), "WESEL #%d -> %s (ke #%d)", id, eff == 0 ? "LURUS" : "BELOK", nb);
+    else std::snprintf(msg, sizeof(msg), "WESEL #%d -> cabang %d/%d (#%d)", id, eff + 1, cnt, nb);
     drvSetToast(msg);
     return id;
 }
